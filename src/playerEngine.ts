@@ -312,17 +312,39 @@ export function computeNativeOverlayBounds(
   };
 }
 
+export function shouldMuteAutoplay(
+  bridge: AndroidPlayerBridge | undefined | null,
+  requestedMuted: boolean
+): boolean {
+  if (bridge && typeof bridge.playInline === 'function') {
+    return false;
+  }
+  return !!requestedMuted;
+}
+
+export function buildAndroidVideoIntent(rawUrl: string, title?: string): string {
+  const finalUrl = decodeStreamUrl(rawUrl);
+  const streamTitle = typeof title === 'string' && title.trim() ? title.trim() : 'نجم الشاشات';
+  return (
+    `intent:${finalUrl}#Intent;` +
+    'action=android.intent.action.VIEW;' +
+    'type=video/*;' +
+    `S.title=${encodeURIComponent(streamTitle)};` +
+    'end'
+  );
+}
+
 export function dispatchAndroidPlayer(
   bridge: AndroidPlayerBridge | undefined | null,
   rawUrl: string,
   title: string,
   isLive: boolean
-): { mode: 'native-android' | 'intent-fallback'; url: string } {
+): { mode: 'native-android' | 'intent-fallback'; url: string; intentUrl?: string } {
   const url = decodeStreamUrl(rawUrl);
   if (bridge && typeof bridge.openPlayer === 'function') {
     bridge.openPlayer(url, title || 'نجم الشاشات', isLive);
     return { mode: 'native-android', url };
   }
-  return { mode: 'intent-fallback', url };
+  return { mode: 'intent-fallback', url, intentUrl: buildAndroidVideoIntent(url, title) };
 }
 

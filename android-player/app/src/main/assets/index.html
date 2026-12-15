@@ -2640,7 +2640,6 @@
     var intent = "intent:" + finalUrl + "#Intent;" +
         "action=android.intent.action.VIEW;" +
         "type=video/*;" + 
-        "package=com.xpola.player;" + 
         "S.title=" + encodeURIComponent(streamTitle) + ";" +
         "end";
 
@@ -3478,10 +3477,13 @@
 
     if (window.playerCtl && playerCtl.ch) playerCtl.ch.showSpinner();
 
+    const isNativeAndroid = !!(window.AndroidPlayer && typeof window.AndroidPlayer.playInline === 'function');
+    const effectiveMuted = isNativeAndroid ? false : !!autoplayMuted;
+
     if (chStreamHandle) {
       chStreamHandle.switch(url, {
         title: chTitle,
-        muted: !!autoplayMuted,
+        muted: effectiveMuted,
         onReady: () => { if (window.playerCtl && playerCtl.ch) { playerCtl.ch.hideSpinner(); } },
         onError: () => { if (window.playerCtl && playerCtl.ch) { playerCtl.ch.hideSpinner(); } }
       });
@@ -3491,7 +3493,7 @@
     chStreamHandle = attachStream(player, url, {
       live: true,
       title: chTitle,
-      muted: !!autoplayMuted,
+      muted: effectiveMuted,
       onReady: () => { if (window.playerCtl && playerCtl.ch) { playerCtl.ch.hideSpinner(); } },
       onError: () => { if (window.playerCtl && playerCtl.ch) { playerCtl.ch.hideSpinner(); } }
     });

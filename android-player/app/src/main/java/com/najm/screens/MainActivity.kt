@@ -1,6 +1,8 @@
 package com.najm.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -39,12 +41,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inlineOverlay: FrameLayout
     private lateinit var inlineTitle: TextView
     private lateinit var inlineLiveBadge: TextView
+    private lateinit var inlineBtnMute: ImageButton
+    private lateinit var inlineBtnPlayPause: ImageButton
 
     private var inlinePlayer: ExoPlayer? = null
     private var inlineUrl: String = ""
     private var inlineTitleText: String = "نجم الشاشات"
     private var inlineIsLive: Boolean = true
     private var inlineStretched: Boolean = false
+    private var inlineMuted: Boolean = false
+    @Volatile
+    private var inlineSessionSeq: Long = 0L
     private val hideOverlayRunnable = Runnable { inlineOverlay.visibility = View.GONE }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -59,6 +66,8 @@ class MainActivity : AppCompatActivity() {
         inlineOverlay = findViewById(R.id.inlineOverlay)
         inlineTitle = findViewById(R.id.inlineTitle)
         inlineLiveBadge = findViewById(R.id.inlineLiveBadge)
+        inlineBtnMute = findViewById(R.id.inlineBtnMute)
+        inlineBtnPlayPause = findViewById(R.id.inlineBtnPlayPause)
 
         setupInlineOverlayControls()
 
@@ -78,7 +87,20 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                return false
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme == "file" || scheme == "data" || scheme == "about") return false
+                return try {
+                    val intent = if (scheme == "intent") {
+                        Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                    } else {
+                        Intent(Intent.ACTION_VIEW, uri)
+                    }
+                    startActivity(intent)
+                    true
+                } catch (_: Throwable) {
+                    scheme != "http" && scheme != "https"
+                }
             }
         }
 
@@ -118,6 +140,24 @@ class MainActivity : AppCompatActivity() {
             closeInlineFromNative()
         }
 
+        inlineBtnMute.setOnClickListener {
+            inlineMuted = !inlineMuted
+            inlinePlayer?.volume = if (inlineMuted) 0f else 1f
+            updateMuteIcon()
+            showInlineOverlayTemporarily()
+        }
+
+        inlineBtnPlayPause.setOnClickListener {
+            val exo = inlinePlayer ?: return@setOnClickListener
+            if (exo.isPlaying) {
+                exo.pause()
+            } else {
+                exo.play()
+            }
+            updatePlayPauseIcon(exo.isPlaying)
+            showInlineOverlayTemporarily()
+        }
+
         findViewById<ImageButton>(R.id.inlineBtnStretch).setOnClickListener {
             inlineStretched = !inlineStretched
             inlinePlayerView.resizeMode = if (inlineStretched) {
@@ -139,6 +179,20 @@ class MainActivity : AppCompatActivity() {
                 startActivity(PlayerActivity.createIntent(this, inlineUrl, inlineTitleText, inlineIsLive))
             }
         }
+    }
+
+    private fun updateMuteIcon() {
+        inlineBtnMute.setImageResource(
+            if (inlineMuted) android.R.drawable.ic_lock_silent_mode
+            else android.R.drawable.ic_lock_silent_mode_off
+        )
+    }
+
+    private fun updatePlayPauseIcon(isPlaying: Boolean) {
+        inlineBtnPlayPause.setImageResource(
+            if (isPlaying) android.R.drawable.ic_media_pause
+            else android.R.drawable.ic_media_play
+        )
     }
 
     private fun showInlineOverlayTemporarily() {
@@ -204,11 +258,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startOrSwitchInline(url: String, title: String, isLive: Boolean, x: Int, y: Int, w: Int, h: Int) {
+        val seq = ++inlineSessionSeq
         runOnUiThread {
+            if (seq != inlineSessionSeq) return@runOnUiThread
             inlineUrl = url
             inlineTitleText = title.ifBlank { "نجم الشاشات" }
             inlineTitle.text = inlineTitleText
             inlineLiveBadge.visibility = if (isLive) View.VISIBLE else View.GONE
+            inlinePlayerView.useController = !isLive
 
             updateInlineLayout(x, y, w, h)
             inlineContainer.visibility = View.VISIBLE
@@ -224,6 +281,10 @@ class MainActivity : AppCompatActivity() {
                     inlinePlayer = newExo
                     inlinePlayerView.player = newExo
                     newExo.addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            updatePlayPauseIcon(isPlaying)
+                        }
+
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
                                 Player.STATE_BUFFERING -> inlineSpinner.visibility = View.VISIBLE
@@ -244,10 +305,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val source = FastPlayerEngine.buildMediaSource(this, url, isLive)
-            exo.setMediaSource(source)
-            exo.prepare()
-            exo.playWhenReady = true
+            exo.volume = if (inlineMuted) 0f else 1f
+            updateMuteIcon()
+            updatePlayPauseIcon(true)
+
+            val fastKind = FastPlayerEngine.detectStreamKind(url)
+            if (fastKind != FastPlayerEngine.StreamKind.UNKNOWN) {
+                val source = FastPlayerEngine.buildMediaSource(this, url, isLive, fastKind)
+                exo.setMediaSource(source)
+                exo.prepare()
+                exo.playWhenReady = true
+            } else {
+                Thread {
+                    val detected = FastPlayerEngine.resolveStreamKindBlocking(url)
+                    runOnUiThread {
+                        if (seq != inlineSessionSeq || inlinePlayer !== exo) return@runOnUiThread
+                        val source = FastPlayerEngine.buildMediaSource(this, url, isLive, detected)
+                        exo.setMediaSource(source)
+                        exo.prepare()
+                        exo.playWhenReady = true
+                    }
+                }.start()
+            }
         }
     }
 
@@ -329,7 +408,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setMuted(muted: Boolean) {
-            runOnUiThread { inlinePlayer?.volume = if (muted) 0f else 1f }
+            runOnUiThread {
+                inlineMuted = muted
+                inlinePlayer?.volume = if (muted) 0f else 1f
+                updateMuteIcon()
+            }
         }
 
         @JavascriptInterface

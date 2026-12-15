@@ -62,6 +62,8 @@ class PlayerActivity : AppCompatActivity() {
     private var currentUrl: String = ""
     private var currentTitle: String = "نجم الشاشات"
     private var isLive: Boolean = true
+    @Volatile
+    private var playbackSeq: Long = 0L
     private var resizeModeIndex = 0
     private val resizeModes = intArrayOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT,
@@ -116,6 +118,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun startPlayback() {
+        val seq = ++playbackSeq
         spinner.visibility = View.VISIBLE
         player?.release()
 
@@ -143,10 +146,25 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
-        val mediaSource = FastPlayerEngine.buildMediaSource(this, currentUrl, isLive)
-        exo.setMediaSource(mediaSource)
-        exo.prepare()
-        exo.playWhenReady = true
+        val targetUrl = currentUrl
+        val fastKind = FastPlayerEngine.detectStreamKind(targetUrl)
+        if (fastKind != FastPlayerEngine.StreamKind.UNKNOWN) {
+            val mediaSource = FastPlayerEngine.buildMediaSource(this, targetUrl, isLive, fastKind)
+            exo.setMediaSource(mediaSource)
+            exo.prepare()
+            exo.playWhenReady = true
+        } else {
+            Thread {
+                val detected = FastPlayerEngine.resolveStreamKindBlocking(targetUrl)
+                runOnUiThread {
+                    if (seq != playbackSeq || player !== exo) return@runOnUiThread
+                    val mediaSource = FastPlayerEngine.buildMediaSource(this, targetUrl, isLive, detected)
+                    exo.setMediaSource(mediaSource)
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+            }.start()
+        }
     }
 
     private fun cycleResizeMode() {

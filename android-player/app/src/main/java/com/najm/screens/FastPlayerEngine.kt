@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit
 object FastPlayerEngine {
 
     enum class StreamKind {
-        HLS, DASH, SMOOTH_STREAMING, RTSP, PROGRESSIVE
+        HLS, DASH, SMOOTH_STREAMING, RTSP, PROGRESSIVE, UNKNOWN
     }
 
     private data class CachedKind(val kind: StreamKind, val expiresAtMs: Long)
@@ -97,11 +97,66 @@ object FastPlayerEngine {
                 query.contains("format=mpd") || query.contains("type=dash") ||
                 full.contains(".mpd") -> StreamKind.DASH
             path.endsWith(".ism") || path.contains(".ism/manifest") -> StreamKind.SMOOTH_STREAMING
-            else -> StreamKind.PROGRESSIVE // يشمل .ts, .m2ts, .flv, .mp4, .mkv, .webm, rtmp:// والروابط المباشرة
+            full.startsWith("rtmp://") ||
+                path.endsWith(".ts") || path.endsWith(".m2ts") || path.endsWith(".mts") ||
+                path.endsWith(".flv") || path.endsWith(".mp4") || path.endsWith(".mkv") ||
+                path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".aac") ||
+                path.endsWith(".mp3") || query.contains("output=ts") || query.contains("type=ts") -> StreamKind.PROGRESSIVE
+            else -> StreamKind.UNKNOWN
         }
 
-        formatRamCache.put(rawUrl, CachedKind(kind, now + CACHE_TTL_MS))
+        if (kind != StreamKind.UNKNOWN) {
+            formatRamCache.put(rawUrl, CachedKind(kind, now + CACHE_TTL_MS))
+        }
         return kind
+    }
+
+    private fun detectKindFromResponse(contentType: String?, headBytes: ByteArray?): StreamKind {
+        val ct = (contentType ?: "").lowercase()
+        if (ct.contains("mpegurl") || ct.contains("x-mpegurl")) return StreamKind.HLS
+        if (ct.contains("dash+xml")) return StreamKind.DASH
+        if (ct.contains("mp2t") || ct.contains("flv") || ct.contains("video/mp4") || ct.contains("matroska") || ct.contains("webm")) {
+            return StreamKind.PROGRESSIVE
+        }
+        if (headBytes != null && headBytes.isNotEmpty()) {
+            val headText = String(headBytes, 0, minOf(headBytes.size, 64), Charsets.US_ASCII)
+            if (headText.contains("#EXTM3U")) return StreamKind.HLS
+            if (headText.contains("<MPD")) return StreamKind.DASH
+            if (headBytes[0] == 0x47.toByte() || (headBytes.size >= 3 && headBytes[0] == 0x46.toByte() && headBytes[1] == 0x4c.toByte())) {
+                return StreamKind.PROGRESSIVE
+            }
+        }
+        return StreamKind.PROGRESSIVE
+    }
+
+    fun resolveStreamKindBlocking(rawUrl: String): StreamKind {
+        val url = rawUrl.trim()
+        val fast = detectStreamKind(url)
+        if (fast != StreamKind.UNKNOWN) return fast
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return StreamKind.PROGRESSIVE
+
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("Range", "bytes=0-1023")
+                .header("Connection", "keep-alive")
+                .build()
+            okHttpClient.newCall(req).execute().use { res ->
+                val ct = res.header("Content-Type")
+                val bytes = res.body?.source()?.let { src ->
+                    src.request(1024)
+                    val buf = src.buffer.clone()
+                    val count = minOf(buf.size, 1024L).toInt()
+                    if (count > 0) buf.readByteArray(count.toLong()) else ByteArray(0)
+                }
+                val detected = detectKindFromResponse(ct, bytes)
+                formatRamCache.put(url, CachedKind(detected, System.currentTimeMillis() + CACHE_TTL_MS))
+                detected
+            }
+        } catch (_: Throwable) {
+            StreamKind.PROGRESSIVE
+        }
     }
 
     fun prewarm(rawUrl: String) {
@@ -113,10 +168,10 @@ object FastPlayerEngine {
         val req = Request.Builder()
             .url(url)
             .apply {
-                if (kind == StreamKind.HLS || kind == StreamKind.DASH) {
-                    get()
-                } else {
-                    head()
+                when (kind) {
+                    StreamKind.HLS, StreamKind.DASH -> get()
+                    StreamKind.UNKNOWN -> get().header("Range", "bytes=0-1023")
+                    else -> head()
                 }
             }
             .header("Connection", "keep-alive")
@@ -127,7 +182,21 @@ object FastPlayerEngine {
         call.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {}
             override fun onResponse(call: Call, response: okhttp3.Response) {
-                response.close()
+                response.use { res ->
+                    if (kind == StreamKind.UNKNOWN) {
+                        val ct = res.header("Content-Type")
+                        val bytes = try {
+                            res.body?.source()?.let { src ->
+                                src.request(512)
+                                val buf = src.buffer.clone()
+                                val count = minOf(buf.size, 512L).toInt()
+                                if (count > 0) buf.readByteArray(count.toLong()) else null
+                            }
+                        } catch (_: Throwable) { null }
+                        val resolved = detectKindFromResponse(ct, bytes)
+                        formatRamCache.put(url, CachedKind(resolved, System.currentTimeMillis() + CACHE_TTL_MS))
+                    }
+                }
             }
         })
     }
@@ -187,10 +256,15 @@ object FastPlayerEngine {
         return DefaultDataSource.Factory(context, okHttpFactory)
     }
 
-    fun buildMediaSource(context: Context, rawUrl: String, isLive: Boolean): MediaSource {
+    fun buildMediaSource(
+        context: Context,
+        rawUrl: String,
+        isLive: Boolean,
+        resolvedKind: StreamKind = detectStreamKind(rawUrl.trim())
+    ): MediaSource {
         val url = rawUrl.trim()
         val uri = Uri.parse(url)
-        val kind = detectStreamKind(url)
+        val kind = if (resolvedKind == StreamKind.UNKNOWN) StreamKind.PROGRESSIVE else resolvedKind
         val dataSourceFactory = buildDataSourceFactory(context)
 
         val liveConfig = if (isLive) {
@@ -209,33 +283,33 @@ object FastPlayerEngine {
             .setUri(uri)
             .setLiveConfiguration(liveConfig)
 
-        when (kind) {
+        return when (kind) {
             StreamKind.HLS -> {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-                return HlsMediaSource.Factory(dataSourceFactory)
+                HlsMediaSource.Factory(dataSourceFactory)
                     .setAllowChunklessPreparation(true)
                     .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.DASH -> {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-                return DashMediaSource.Factory(dataSourceFactory)
+                DashMediaSource.Factory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.SMOOTH_STREAMING -> {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_SS)
-                return SsMediaSource.Factory(dataSourceFactory)
+                SsMediaSource.Factory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.RTSP -> {
-                return RtspMediaSource.Factory()
+                RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
                     .setTimeoutMs(4000)
                     .createMediaSource(mediaItemBuilder.build())
             }
-            StreamKind.PROGRESSIVE -> {
+            StreamKind.PROGRESSIVE, StreamKind.UNKNOWN -> {
                 val extractors = DefaultExtractorsFactory()
                     .setConstantBitrateSeekingEnabled(true)
                     .setTsExtractorFlags(
@@ -245,7 +319,7 @@ object FastPlayerEngine {
                     .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT)
                     .setTsExtractorTimestampSearchBytes(256 * 1024)
 
-                return ProgressiveMediaSource.Factory(dataSourceFactory, extractors)
+                ProgressiveMediaSource.Factory(dataSourceFactory, extractors)
                     .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }

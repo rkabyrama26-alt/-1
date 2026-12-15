@@ -9,7 +9,9 @@ import {
   buildZeroRetryMpegtsConfig,
   decodeStreamUrl,
   computeNativeOverlayBounds,
-  dispatchAndroidPlayer
+  dispatchAndroidPlayer,
+  shouldMuteAutoplay,
+  buildAndroidVideoIntent
 } from './playerEngine';
 
 test('detectStreamFormatFromUrl handles all major video/audio/live formats', () => {
@@ -132,5 +134,20 @@ test('dispatchAndroidPlayer routes to native Android bridge when present and int
   const res2 = dispatchAndroidPlayer(undefined, 'http://tv.test/1.ts', 'Channel', true);
   assert.equal(res2.mode, 'intent-fallback');
   assert.equal(res2.url, 'http://tv.test/1.ts');
+  assert.ok(res2.intentUrl && !res2.intentUrl.includes('com.xpola.player'));
+});
+
+test('shouldMuteAutoplay unmutes native Android ExoPlayer and preserves browser mute', () => {
+  assert.equal(shouldMuteAutoplay({ playInline: () => {} }, true), false);
+  assert.equal(shouldMuteAutoplay(undefined, true), true);
+  assert.equal(shouldMuteAutoplay(undefined, false), false);
+});
+
+test('buildAndroidVideoIntent creates system-wide video/* intent without hardcoded package lock', () => {
+  const intent = buildAndroidVideoIntent('http://tv.test/live.m3u8', 'بي إن سبورت');
+  assert.ok(intent.startsWith('intent:http://tv.test/live.m3u8#Intent;'));
+  assert.ok(intent.includes('action=android.intent.action.VIEW;'));
+  assert.ok(intent.includes('type=video/*;'));
+  assert.ok(!intent.includes('package=com.xpola.player'));
 });
 

@@ -93,6 +93,15 @@
                     android:textStyle="bold" />
 
                 <ImageButton
+                    android:id="@+id/inlineBtnMute"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="الصوت"
+                    android:src="@android:drawable/ic_lock_silent_mode_off"
+                    app:tint="#FFFFFF" />
+
+                <ImageButton
                     android:id="@+id/inlineBtnQuality"
                     android:layout_width="34dp"
                     android:layout_height="34dp"
@@ -120,6 +129,17 @@
                     app:tint="#FFFFFF" />
 
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/inlineBtnPlayPause"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_gravity="center"
+                android:background="#88000000"
+                android:contentDescription="تشغيل أو إيقاف"
+                android:padding="10dp"
+                android:src="@android:drawable/ic_media_pause"
+                app:tint="#FFFFFF" />
 
         </FrameLayout>
 
