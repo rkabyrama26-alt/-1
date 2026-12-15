@@ -328,6 +328,19 @@ export function shouldMuteAutoplay(
 export function buildAndroidVideoIntent(rawUrl: string, title?: string): string {
   const finalUrl = decodeStreamUrl(rawUrl);
   const streamTitle = typeof title === 'string' && title.trim() ? title.trim() : 'نجم الشاشات';
+  const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(finalUrl);
+  if (match) {
+    const scheme = match[1].toLowerCase();
+    const rest = match[2];
+    return (
+      `intent://${rest}#Intent;` +
+      `scheme=${scheme};` +
+      'action=android.intent.action.VIEW;' +
+      'type=video/*;' +
+      `S.title=${encodeURIComponent(streamTitle)};` +
+      'end'
+    );
+  }
   return (
     `intent:${finalUrl}#Intent;` +
     'action=android.intent.action.VIEW;' +

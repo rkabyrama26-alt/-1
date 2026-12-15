@@ -148,7 +148,8 @@ test('shouldMuteAutoplay unmutes native Android ExoPlayer and preserves browser 
 
 test('buildAndroidVideoIntent creates system-wide video/* intent without hardcoded package lock', () => {
   const intent = buildAndroidVideoIntent('http://tv.test/live.m3u8', 'بي إن سبورت');
-  assert.ok(intent.startsWith('intent:http://tv.test/live.m3u8#Intent;'));
+  assert.ok(intent.startsWith('intent://tv.test/live.m3u8#Intent;'));
+  assert.ok(intent.includes('scheme=http;'));
   assert.ok(intent.includes('action=android.intent.action.VIEW;'));
   assert.ok(intent.includes('type=video/*;'));
   assert.ok(!intent.includes('package=com.xpola.player'));
