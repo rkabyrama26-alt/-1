@@ -424,6 +424,8 @@ class MainActivity : AppCompatActivity() {
 
             updateInlineLayout(x, y, w, h)
             inlineContainer.visibility = View.VISIBLE
+            inlineContainer.bringToFront()
+            showInlineOverlayTemporarily()
             loadStreamIntoInlinePlayer(url, isLive, forceHls = false, isReconnect = false)
         }
     }
@@ -576,6 +578,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class AndroidPlayerBridge {
+
+        @JavascriptInterface
+        fun isReady(): Boolean = true
 
         @JavascriptInterface
         fun openPlayer(url: String?, title: String?, isLive: Boolean) {

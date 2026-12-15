@@ -2038,10 +2038,10 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 8px;
     padding: 46px 18px 18px;
     text-align: center;
-    background: radial-gradient(circle at 50% 35%, rgba(var(--accent-1-rgb), 0.22), #08080b 75%);
+    background: radial-gradient(circle at 50% 35%, rgba(var(--accent-1-rgb), 0.18), #08080b 75%);
     color: #fff;
   }
 
@@ -2055,32 +2055,15 @@
     white-space: nowrap;
   }
 
-  .native-fallback-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 10px 20px;
-    border: none;
-    border-radius: 999px;
-    background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
-    color: #fff;
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 800;
-    cursor: pointer;
-    box-shadow: 0 6px 20px rgba(var(--accent-1-rgb), 0.4);
-  }
-
-  .native-fallback-btn:active {
-    transform: scale(0.96);
-  }
-
   .native-fallback-hint {
     font-size: 11px;
-    line-height: 1.5;
+    line-height: 1.6;
     color: rgba(255, 255, 255, 0.72);
     max-width: 340px;
+  }
+
+  .nplayer.native-active-mode .nplayer-ui {
+    display: none !important;
   }
 
   .nplayer.native-fallback-mode .nplayer-bottom,
@@ -2722,33 +2705,10 @@
     var streamTitle = (typeof title === 'string' && title.trim()) ? title.trim() : 'نجم الشاشات';
 
     if (window.AndroidPlayer && typeof window.AndroidPlayer.openPlayer === 'function') {
-        try {
-            window.AndroidPlayer.openPlayer(finalUrl, streamTitle, !!isLive);
-            return;
-        } catch (e) {}
+      try {
+        window.AndroidPlayer.openPlayer(finalUrl, streamTitle, !!isLive);
+      } catch (e) {}
     }
-
-    var schemeMatch = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(finalUrl);
-    var intent = schemeMatch
-      ? ("intent://" + schemeMatch[2] + "#Intent;" +
-          "scheme=" + schemeMatch[1].toLowerCase() + ";" +
-          "action=android.intent.action.VIEW;" +
-          "type=video/*;" +
-          "S.title=" + encodeURIComponent(streamTitle) + ";" +
-          "end")
-      : ("intent:" + finalUrl + "#Intent;" +
-          "action=android.intent.action.VIEW;" +
-          "type=video/*;" +
-          "S.title=" + encodeURIComponent(streamTitle) + ";" +
-          "end");
-
-    var link = document.createElement('a');
-    link.href = intent;
-    link.target = "_system";
-    link.rel = "noreferrer";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
   }
 
   const channelTranslations = {
@@ -3568,11 +3528,6 @@
     }
 
     const isNativeAndroid = !!(window.AndroidPlayer && typeof window.AndroidPlayer.playInline === 'function');
-    const isAndroidUA = /Android/i.test(navigator.userAgent || '');
-
-    if (!isNativeAndroid && !autoplayMuted && isAndroidUA) {
-      playStream(url, chTitle, true);
-    }
 
     if (window.playerCtl && playerCtl.ch && isNativeAndroid) playerCtl.ch.showSpinner();
 
@@ -3949,11 +3904,6 @@
     if (ovTitle) ovTitle.textContent = title || '—';
 
     const isNativeAndroid = !!(window.AndroidPlayer && typeof window.AndroidPlayer.playInline === 'function');
-    const isAndroidUA = /Android/i.test(navigator.userAgent || '');
-
-    if (!isNativeAndroid && isAndroidUA) {
-      playStream(url, title || '—', false);
-    }
 
     if (window.playerCtl && playerCtl.vod && isNativeAndroid) playerCtl.vod.showSpinner();
 
@@ -4144,7 +4094,10 @@
     }
 
     function renderFallbackLauncher() {
-      if (hostEl && hostEl.classList) hostEl.classList.add('native-fallback-mode');
+      if (hostEl && hostEl.classList) {
+        hostEl.classList.remove('native-active-mode');
+        hostEl.classList.add('native-fallback-mode');
+      }
       if (!hostNode) return;
       hostNode.innerHTML = '';
       const card = document.createElement('div');
@@ -4155,21 +4108,11 @@
       titleEl.className = 'native-fallback-title';
       titleEl.textContent = currentTitle;
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'native-fallback-btn';
-      btn.textContent = '▶ تشغيل بمشغل أندرويد الحقيقي';
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        playStream(currentUrl, currentTitle, live);
-      });
-
       const hint = document.createElement('div');
       hint.className = 'native-fallback-hint';
-      hint.textContent = 'لتشغيل المشغل المدمج داخل الصفحة ثبّت حزمة التطبيق المبنية من مجلد الأندرويد، أو اضغط هنا لفتح البث مباشرة بمشغل أندرويد على جهازك.';
+      hint.textContent = 'يعمل التشغيل عبر مشغل أندرويد الأصلي المدمج (Google ExoPlayer / AndroidX Media3) داخل حزمة التطبيق android-player.';
 
       card.appendChild(titleEl);
-      card.appendChild(btn);
       card.appendChild(hint);
       hostNode.appendChild(card);
     }
@@ -4206,7 +4149,10 @@
       bindCallbacks();
 
       if (androidBridge) {
-        if (hostEl && hostEl.classList) hostEl.classList.remove('native-fallback-mode');
+        if (hostEl && hostEl.classList) {
+          hostEl.classList.remove('native-fallback-mode');
+          hostEl.classList.add('native-active-mode');
+        }
         if (hostNode) hostNode.innerHTML = '';
         const launchWithBounds = () => {
           if (destroyed) return;
@@ -4239,7 +4185,10 @@
       destroy: () => {
         destroyed = true;
         if (resizeObserver) { try { resizeObserver.disconnect(); } catch(e){} resizeObserver = null; }
-        if (hostEl && hostEl.classList) hostEl.classList.remove('native-fallback-mode');
+        if (hostEl && hostEl.classList) {
+          hostEl.classList.remove('native-fallback-mode');
+          hostEl.classList.remove('native-active-mode');
+        }
         if (hostNode) hostNode.innerHTML = '';
         window.__onNativePlayerReady = null;
         window.__onNativePlayerError = null;

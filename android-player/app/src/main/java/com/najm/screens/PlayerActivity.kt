@@ -210,6 +210,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
+        playerView.showController()
         loadStream(forceHls = false, isReconnect = false)
     }
 

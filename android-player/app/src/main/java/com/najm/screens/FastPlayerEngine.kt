@@ -14,6 +14,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.rtmp.RtmpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -311,7 +312,8 @@ object FastPlayerEngine {
         ).apply {
             parameters = buildUponParameters()
                 .setForceLowestBitrate(false)
-                .setTunnelingEnabled(true)
+                .setAllowVideoMixedMimeTypeSupport(true)
+                .setAllowAudioMixedMimeTypeSupport(true)
                 .build()
         }
 
@@ -341,7 +343,10 @@ object FastPlayerEngine {
             .build()
     }
 
-    private fun buildDataSourceFactory(context: Context): DataSource.Factory {
+    private fun buildDataSourceFactory(context: Context, isRtmp: Boolean = false): DataSource.Factory {
+        if (isRtmp) {
+            return RtmpDataSource.Factory()
+        }
         val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent("AndroidXMedia3/1.4.1 (Linux; Android 14)")
         return DefaultDataSource.Factory(context, okHttpFactory)
@@ -356,7 +361,8 @@ object FastPlayerEngine {
         val url = rawUrl.trim()
         val uri = Uri.parse(url)
         val kind = if (resolvedKind == StreamKind.UNKNOWN) StreamKind.PROGRESSIVE else resolvedKind
-        val dataSourceFactory = buildDataSourceFactory(context)
+        val isRtmp = url.startsWith("rtmp://", ignoreCase = true)
+        val dataSourceFactory = buildDataSourceFactory(context, isRtmp = isRtmp)
 
         val liveConfig = if (isLive) {
             MediaItem.LiveConfiguration.Builder()
