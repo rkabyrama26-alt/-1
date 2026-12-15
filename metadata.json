@@ -1,0 +1,6 @@
+{
+  "name": "نجم الشاشات",
+  "description": "تطبيق بث القنوات المباشرة والأفلام والمسلسلات وجدول المباريات والأخبار.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
