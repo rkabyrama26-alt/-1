@@ -13,16 +13,77 @@
         android:layout_height="match_parent"
         app:resize_mode="fit"
         app:show_buffering="never"
+        app:show_fastforward_button="true"
+        app:show_rewind_button="true"
         app:surface_type="surface_view"
         app:use_controller="true" />
 
-    <ProgressBar
-        android:id="@+id/nativeSpinner"
-        android:layout_width="54dp"
-        android:layout_height="54dp"
+    <LinearLayout
+        android:id="@+id/nativeLoadingGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:indeterminateTint="#ff3b3b"
-        android:visibility="gone" />
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/nativeSpinner"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:indeterminateTint="#FF3B3B" />
+
+        <TextView
+            android:id="@+id/tvNativeStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#99000000"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="4dp"
+            android:text="جاري إعادة الاتصال..."
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/nativeErrorOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="#CC0C0C10"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="16dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvNativeError"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="تعذّر تشغيل القناة حالياً"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnNativeRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#E50914"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="إعادة المحاولة"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+    </LinearLayout>
 
     <!-- شريط التحكم العلوي بالعربية -->
     <LinearLayout
@@ -76,6 +137,15 @@
             android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/btnRotate"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="تدوير الشاشة"
+            android:src="@android:drawable/ic_menu_always_landscape_portrait"
+            app:tint="#FFFFFF" />
 
         <ImageButton
             android:id="@+id/btnResize"

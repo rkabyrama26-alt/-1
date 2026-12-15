@@ -4,12 +4,15 @@ import android.content.Context
 import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -36,11 +39,12 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /**
- * محرك تشغيل أندرويد حقيقي (Media3 / ExoPlayer) فائق السرعة:
- * - يدعم جميع صيغ الروابط: HLS (.m3u8), DASH (.mpd), SmoothStreaming (.ism),
- *   RTSP, RTMP, MPEG-TS (.ts/.m2ts), FLV, MP4, MKV, WEBM, AAC, MP3 وغيرها
- * - بدون إعادة محاولة (Zero-Retry): فشل فوري دون إضاعة الوقت
- * - ذاكرة مؤقتة (RAM Cache + Connection Pool) لفتح القنوات بأقل من ثانية
+ * محرك تشغيل أندرويد حقيقي (Google ExoPlayer / AndroidX Media3):
+ * - يدعم HLS (.m3u8), MPEG-DASH (.mpd), SmoothStreaming (.ism), RTSP, RTMP,
+ *   MPEG-TS (.ts/.m2ts), FLV, MP4, MKV, WEBM وروابط Xtream Codes
+ * - تهيئة سريعة مع ConnectionPool وتسخين مسبق وذاكرة مؤقتة في الرام
+ * - معالجة ذكية لأخطاء التشغيل وإعادة الاتصال التلقائي عند انقطاع البث
+ * - متوافق مع أجهزة أندرويد المختلفة مع إدارة الصوت والبطارية والذاكرة
  */
 @OptIn(UnstableApi::class)
 object FastPlayerEngine {
@@ -49,11 +53,19 @@ object FastPlayerEngine {
         HLS, DASH, SMOOTH_STREAMING, RTSP, PROGRESSIVE, UNKNOWN
     }
 
+    enum class RecoveryAction {
+        BEHIND_LIVE_WINDOW,
+        FALLBACK_HLS,
+        RECONNECT,
+        FATAL
+    }
+
     private data class CachedKind(val kind: StreamKind, val expiresAtMs: Long)
 
-    // ذاكرة مؤقتة في الرام (Temporary Memory) لنوع كل رابط وتسخين الاتصال
+    private val ALLOWED_SCHEMES = setOf("http", "https", "rtsp", "rtmp", "udp", "rtp")
     private val formatRamCache = LruCache<String, CachedKind>(300)
     private const val CACHE_TTL_MS = 30 * 60 * 1000L
+    const val MAX_AUTO_RECONNECTS = 3
 
     @Volatile
     private var prewarmCall: Call? = null
@@ -61,18 +73,87 @@ object FastPlayerEngine {
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
-            .connectTimeout(3500, TimeUnit.MILLISECONDS)
-            .readTimeout(5000, TimeUnit.MILLISECONDS)
+            .connectTimeout(4000, TimeUnit.MILLISECONDS)
+            .readTimeout(6000, TimeUnit.MILLISECONDS)
             .writeTimeout(4000, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(false) // بدون إعادة محاولة
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
     }
 
-    private val zeroRetryErrorPolicy = object : DefaultLoadErrorHandlingPolicy(0) {
-        override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
-        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
+    private val smartLoadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(1) {
+        override fun getMinimumLoadableRetryCount(dataType: Int): Int = 1
+
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val ex = loadErrorInfo.exception
+            if (ex is HttpDataSource.InvalidResponseCodeException) {
+                val code = ex.responseCode
+                if (code == 401 || code == 403 || code == 404 || code == 410) {
+                    return C.TIME_UNSET
+                }
+            }
+            return if (loadErrorInfo.errorCount <= 1) 350L else C.TIME_UNSET
+        }
+    }
+
+    fun isAllowedStreamUrl(rawUrl: String?): Boolean {
+        val url = rawUrl?.trim().orEmpty()
+        if (url.isEmpty() || url.length > 4096) return false
+        val scheme = Uri.parse(url).scheme?.lowercase().orEmpty()
+        return scheme in ALLOWED_SCHEMES
+    }
+
+    fun classifyError(
+        error: PlaybackException,
+        currentKind: StreamKind,
+        triedHlsFallback: Boolean,
+        reconnectAttempt: Int
+    ): RecoveryAction {
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            return RecoveryAction.BEHIND_LIVE_WINDOW
+        }
+
+        val cause = error.cause
+        if (cause is HttpDataSource.InvalidResponseCodeException) {
+            val code = cause.responseCode
+            if (code == 401 || code == 403 || code == 404 || code == 410) {
+                return RecoveryAction.FATAL
+            }
+        }
+
+        if (!triedHlsFallback && currentKind != StreamKind.HLS && (
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                )
+        ) {
+            return RecoveryAction.FALLBACK_HLS
+        }
+
+        val isTransient = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> true
+            else -> false
+        }
+
+        return if (isTransient && reconnectAttempt < MAX_AUTO_RECONNECTS) {
+            RecoveryAction.RECONNECT
+        } else {
+            RecoveryAction.FATAL
+        }
+    }
+
+    fun reconnectDelayMs(attemptIndex: Int): Long {
+        return when (attemptIndex.coerceAtLeast(0)) {
+            0 -> 700L
+            1 -> 1400L
+            else -> 2600L
+        }
     }
 
     fun detectStreamKind(rawUrl: String): StreamKind {
@@ -161,7 +242,7 @@ object FastPlayerEngine {
 
     fun prewarm(rawUrl: String) {
         val url = rawUrl.trim()
-        if (url.isEmpty() || url.startsWith("rtsp://") || url.startsWith("rtmp://")) return
+        if (!isAllowedStreamUrl(url) || url.startsWith("rtsp://") || url.startsWith("rtmp://")) return
         val kind = detectStreamKind(url)
 
         prewarmCall?.cancel()
@@ -210,21 +291,21 @@ object FastPlayerEngine {
     fun buildPlayer(context: Context, isLive: Boolean): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLive) 1000 else 2500,   // minBufferMs
-                if (isLive) 5000 else 15000,  // maxBufferMs
-                if (isLive) 200 else 450,     // bufferForPlaybackMs - تشغيل فوري
-                if (isLive) 400 else 900      // bufferForPlaybackAfterRebufferMs
+                if (isLive) 1200 else 2500,   // minBufferMs
+                if (isLive) 6000 else 16000,  // maxBufferMs (استهلاك رام منخفض)
+                if (isLive) 250 else 450,     // bufferForPlaybackMs (بدء فوري)
+                if (isLive) 500 else 1000     // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(if (isLive) 2000 else 8000, false)
+            .setBackBuffer(if (isLive) 2000 else 6000, false)
             .build()
 
         val trackSelector = DefaultTrackSelector(
             context,
             AdaptiveTrackSelection.Factory(
-                2000, // أسرع تقليل للجودة عند ضعف النت
-                5000,
-                5000,
+                2000,
+                4000,
+                4000,
                 0.75f
             )
         ).apply {
@@ -242,11 +323,21 @@ object FastPlayerEngine {
             .setInitialBitrateEstimate(2_500_000L)
             .build()
 
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         return ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
             .setMediaSourceFactory(DefaultMediaSourceFactory(buildDataSourceFactory(context)))
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build()
     }
 
@@ -288,25 +379,25 @@ object FastPlayerEngine {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
                 HlsMediaSource.Factory(dataSourceFactory)
                     .setAllowChunklessPreparation(true)
-                    .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
+                    .setLoadErrorHandlingPolicy(smartLoadErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.DASH -> {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
                 DashMediaSource.Factory(dataSourceFactory)
-                    .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
+                    .setLoadErrorHandlingPolicy(smartLoadErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.SMOOTH_STREAMING -> {
                 mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_SS)
                 SsMediaSource.Factory(dataSourceFactory)
-                    .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
+                    .setLoadErrorHandlingPolicy(smartLoadErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.RTSP -> {
                 RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
-                    .setTimeoutMs(4000)
+                    .setTimeoutMs(4500)
                     .createMediaSource(mediaItemBuilder.build())
             }
             StreamKind.PROGRESSIVE, StreamKind.UNKNOWN -> {
@@ -320,7 +411,7 @@ object FastPlayerEngine {
                     .setTsExtractorTimestampSearchBytes(256 * 1024)
 
                 ProgressiveMediaSource.Factory(dataSourceFactory, extractors)
-                    .setLoadErrorHandlingPolicy(zeroRetryErrorPolicy)
+                    .setLoadErrorHandlingPolicy(smartLoadErrorPolicy)
                     .createMediaSource(mediaItemBuilder.build())
             }
         }

@@ -2,7 +2,8 @@ package com.najm.screens
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -11,10 +12,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -39,14 +40,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var inlineContainer: FrameLayout
     private lateinit var inlinePlayerView: PlayerView
-    private lateinit var inlineSpinner: ProgressBar
+    private lateinit var inlineLoadingGroup: LinearLayout
+    private lateinit var inlineStatusText: TextView
+    private lateinit var inlineErrorOverlay: LinearLayout
+    private lateinit var inlineErrorText: TextView
+    private lateinit var inlineBtnRetry: Button
     private lateinit var inlineOverlay: FrameLayout
     private lateinit var inlineTitle: TextView
     private lateinit var inlineLiveBadge: TextView
     private lateinit var inlineBtnMute: ImageButton
     private lateinit var inlineBtnPlayPause: ImageButton
     private lateinit var inlineSeekRow: LinearLayout
+    private lateinit var inlineBtnRew: ImageButton
     private lateinit var inlineSeekBar: SeekBar
+    private lateinit var inlineBtnFwd: ImageButton
     private lateinit var inlineTimeText: TextView
 
     private var inlinePlayer: ExoPlayer? = null
@@ -56,9 +63,24 @@ class MainActivity : AppCompatActivity() {
     private var inlineStretched: Boolean = false
     private var inlineMuted: Boolean = false
     private var isSeekingVod: Boolean = false
+
+    private var activeKind: FastPlayerEngine.StreamKind = FastPlayerEngine.StreamKind.UNKNOWN
+    private var triedHlsFallback: Boolean = false
+    private var reconnectAttempts: Int = 0
+    private var waitingForNetworkRestore: Boolean = false
+
     @Volatile
     private var inlineSessionSeq: Long = 0L
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     private val hideOverlayRunnable = Runnable { inlineOverlay.visibility = View.GONE }
+    private val reconnectRunnable = Runnable {
+        if (inlineContainer.visibility == View.VISIBLE && inlineUrl.isNotEmpty()) {
+            loadStreamIntoInlinePlayer(inlineUrl, inlineIsLive, forceHls = false, isReconnect = true)
+        }
+    }
     private val progressUpdater = object : Runnable {
         override fun run() {
             updateVodProgressUi()
@@ -76,17 +98,24 @@ class MainActivity : AppCompatActivity() {
         webView = findViewById(R.id.mainWebView)
         inlineContainer = findViewById(R.id.inlinePlayerContainer)
         inlinePlayerView = findViewById(R.id.inlinePlayerView)
-        inlineSpinner = findViewById(R.id.inlineSpinner)
+        inlineLoadingGroup = findViewById(R.id.inlineLoadingGroup)
+        inlineStatusText = findViewById(R.id.inlineStatusText)
+        inlineErrorOverlay = findViewById(R.id.inlineErrorOverlay)
+        inlineErrorText = findViewById(R.id.inlineErrorText)
+        inlineBtnRetry = findViewById(R.id.inlineBtnRetry)
         inlineOverlay = findViewById(R.id.inlineOverlay)
         inlineTitle = findViewById(R.id.inlineTitle)
         inlineLiveBadge = findViewById(R.id.inlineLiveBadge)
         inlineBtnMute = findViewById(R.id.inlineBtnMute)
         inlineBtnPlayPause = findViewById(R.id.inlineBtnPlayPause)
         inlineSeekRow = findViewById(R.id.inlineSeekRow)
+        inlineBtnRew = findViewById(R.id.inlineBtnRew)
         inlineSeekBar = findViewById(R.id.inlineSeekBar)
+        inlineBtnFwd = findViewById(R.id.inlineBtnFwd)
         inlineTimeText = findViewById(R.id.inlineTimeText)
 
         setupInlineOverlayControls()
+        registerNetworkWatcher()
 
         webView.settings.apply {
             javaScriptEnabled = true
@@ -121,10 +150,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // ربط جسر المشغل الحقيقي مع صفحة التطبيق (index.html)
+        // ربط جسر المشغل الأصلي (Google ExoPlayer / AndroidX Media3) مع واجهة HTML/JS
         webView.addJavascriptInterface(AndroidPlayerBridge(), "AndroidPlayer")
-
-        // ضع ملف index.html في مجلد app/src/main/assets/index.html
         webView.loadUrl("file:///android_asset/index.html")
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -143,11 +170,33 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun registerNetworkWatcher() {
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            connectivityManager = cm
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    runOnUiThread {
+                        if (waitingForNetworkRestore && inlineContainer.visibility == View.VISIBLE && inlineUrl.isNotEmpty()) {
+                            waitingForNetworkRestore = false
+                            reconnectAttempts = 0
+                            loadStreamIntoInlinePlayer(inlineUrl, inlineIsLive, forceHls = false, isReconnect = true)
+                        }
+                    }
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun setupInlineOverlayControls() {
         inlinePlayerView.setOnClickListener {
             if (inlineOverlay.visibility == View.VISIBLE) {
                 inlineOverlay.visibility = View.GONE
                 inlineOverlay.removeCallbacks(hideOverlayRunnable)
+                inlineOverlay.removeCallbacks(progressUpdater)
             } else {
                 showInlineOverlayTemporarily()
             }
@@ -155,6 +204,15 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<ImageButton>(R.id.inlineBtnBack).setOnClickListener {
             closeInlineFromNative()
+        }
+
+        inlineBtnRetry.setOnClickListener {
+            if (inlineUrl.isNotEmpty()) {
+                reconnectAttempts = 0
+                triedHlsFallback = false
+                waitingForNetworkRestore = false
+                loadStreamIntoInlinePlayer(inlineUrl, inlineIsLive, forceHls = false, isReconnect = false)
+            }
         }
 
         inlineBtnMute.setOnClickListener {
@@ -173,6 +231,26 @@ class MainActivity : AppCompatActivity() {
             }
             updatePlayPauseIcon(exo.isPlaying)
             showInlineOverlayTemporarily()
+        }
+
+        inlineBtnRew.setOnClickListener {
+            val exo = inlinePlayer ?: return@setOnClickListener
+            if (!inlineIsLive) {
+                exo.seekTo((exo.currentPosition - 10_000L).coerceAtLeast(0L))
+                updateVodProgressUi()
+                showInlineOverlayTemporarily()
+            }
+        }
+
+        inlineBtnFwd.setOnClickListener {
+            val exo = inlinePlayer ?: return@setOnClickListener
+            if (!inlineIsLive) {
+                val dur = exo.duration
+                val target = exo.currentPosition + 10_000L
+                exo.seekTo(if (dur > 0) target.coerceAtMost(dur) else target)
+                updateVodProgressUi()
+                showInlineOverlayTemporarily()
+            }
         }
 
         findViewById<ImageButton>(R.id.inlineBtnStretch).setOnClickListener {
@@ -327,9 +405,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startOrSwitchInline(url: String, title: String, isLive: Boolean, x: Int, y: Int, w: Int, h: Int) {
-        val seq = ++inlineSessionSeq
         runOnUiThread {
-            if (seq != inlineSessionSeq) return@runOnUiThread
             inlineUrl = url
             inlineTitleText = title.ifBlank { "نجم الشاشات" }
             inlineTitle.text = inlineTitleText
@@ -337,65 +413,128 @@ class MainActivity : AppCompatActivity() {
             inlineSeekRow.visibility = if (isLive) View.GONE else View.VISIBLE
             inlinePlayerView.useController = false
 
+            reconnectAttempts = 0
+            triedHlsFallback = false
+            waitingForNetworkRestore = false
+            inlineContainer.removeCallbacks(reconnectRunnable)
+
             updateInlineLayout(x, y, w, h)
             inlineContainer.visibility = View.VISIBLE
-            inlineSpinner.visibility = View.VISIBLE
+            loadStreamIntoInlinePlayer(url, isLive, forceHls = false, isReconnect = false)
+        }
+    }
 
-            val existing = inlinePlayer
-            val exo = if (existing != null && inlineIsLive == isLive) {
-                existing
-            } else {
-                existing?.release()
-                inlineIsLive = isLive
-                FastPlayerEngine.buildPlayer(this, isLive).also { newExo ->
-                    inlinePlayer = newExo
-                    inlinePlayerView.player = newExo
-                    newExo.addListener(object : Player.Listener {
-                        override fun onIsPlayingChanged(isPlaying: Boolean) {
-                            updatePlayPauseIcon(isPlaying)
-                        }
+    private fun loadStreamIntoInlinePlayer(url: String, isLive: Boolean, forceHls: Boolean, isReconnect: Boolean) {
+        val seq = ++inlineSessionSeq
+        inlineErrorOverlay.visibility = View.GONE
+        inlineLoadingGroup.visibility = View.VISIBLE
+        inlineStatusText.visibility = if (isReconnect) View.VISIBLE else View.GONE
+        inlineStatusText.text = "جاري إعادة الاتصال..."
 
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            when (playbackState) {
-                                Player.STATE_BUFFERING -> inlineSpinner.visibility = View.VISIBLE
-                                Player.STATE_READY -> {
-                                    inlineSpinner.visibility = View.GONE
-                                    webView.evaluateJavascript("window.__onNativePlayerReady && window.__onNativePlayerReady();", null)
-                                }
-                                Player.STATE_ENDED, Player.STATE_IDLE -> inlineSpinner.visibility = View.GONE
+        val existing = inlinePlayer
+        val exo = if (existing != null && inlineIsLive == isLive) {
+            existing
+        } else {
+            existing?.release()
+            inlineIsLive = isLive
+            FastPlayerEngine.buildPlayer(this, isLive).also { newExo ->
+                inlinePlayer = newExo
+                inlinePlayerView.player = newExo
+                newExo.addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        updatePlayPauseIcon(isPlaying)
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        when (playbackState) {
+                            Player.STATE_BUFFERING -> {
+                                inlineErrorOverlay.visibility = View.GONE
+                                inlineLoadingGroup.visibility = View.VISIBLE
+                            }
+                            Player.STATE_READY -> {
+                                reconnectAttempts = 0
+                                waitingForNetworkRestore = false
+                                inlineLoadingGroup.visibility = View.GONE
+                                inlineStatusText.visibility = View.GONE
+                                inlineErrorOverlay.visibility = View.GONE
+                                webView.evaluateJavascript("window.__onNativePlayerReady && window.__onNativePlayerReady();", null)
+                            }
+                            Player.STATE_ENDED, Player.STATE_IDLE -> {
+                                inlineLoadingGroup.visibility = View.GONE
                             }
                         }
+                    }
 
-                        override fun onPlayerError(error: PlaybackException) {
-                            // بدون إعادة محاولة: إيقاف فوري
-                            inlineSpinner.visibility = View.GONE
-                            webView.evaluateJavascript("window.__onNativePlayerError && window.__onNativePlayerError();", null)
-                        }
-                    })
-                }
+                    override fun onPlayerError(error: PlaybackException) {
+                        handleInlinePlaybackError(newExo, error)
+                    }
+                })
             }
+        }
 
-            exo.volume = if (inlineMuted) 0f else 1f
-            updateMuteIcon()
-            updatePlayPauseIcon(true)
+        exo.volume = if (inlineMuted) 0f else 1f
+        updateMuteIcon()
+        updatePlayPauseIcon(true)
 
-            val fastKind = FastPlayerEngine.detectStreamKind(url)
-            if (fastKind != FastPlayerEngine.StreamKind.UNKNOWN) {
-                val source = FastPlayerEngine.buildMediaSource(this, url, isLive, fastKind)
-                exo.setMediaSource(source)
+        if (forceHls) {
+            activeKind = FastPlayerEngine.StreamKind.HLS
+            val source = FastPlayerEngine.buildMediaSource(this, url, isLive, FastPlayerEngine.StreamKind.HLS)
+            exo.setMediaSource(source)
+            exo.prepare()
+            exo.playWhenReady = true
+            return
+        }
+
+        val fastKind = FastPlayerEngine.detectStreamKind(url)
+        if (fastKind != FastPlayerEngine.StreamKind.UNKNOWN) {
+            activeKind = fastKind
+            val source = FastPlayerEngine.buildMediaSource(this, url, isLive, fastKind)
+            exo.setMediaSource(source)
+            exo.prepare()
+            exo.playWhenReady = true
+        } else {
+            Thread {
+                val detected = FastPlayerEngine.resolveStreamKindBlocking(url)
+                runOnUiThread {
+                    if (seq != inlineSessionSeq || inlinePlayer !== exo) return@runOnUiThread
+                    activeKind = detected
+                    val source = FastPlayerEngine.buildMediaSource(this, url, isLive, detected)
+                    exo.setMediaSource(source)
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+            }.start()
+        }
+    }
+
+    private fun handleInlinePlaybackError(exo: ExoPlayer, error: PlaybackException) {
+        val action = FastPlayerEngine.classifyError(error, activeKind, triedHlsFallback, reconnectAttempts)
+        when (action) {
+            FastPlayerEngine.RecoveryAction.BEHIND_LIVE_WINDOW -> {
+                exo.seekToDefaultPosition()
                 exo.prepare()
                 exo.playWhenReady = true
-            } else {
-                Thread {
-                    val detected = FastPlayerEngine.resolveStreamKindBlocking(url)
-                    runOnUiThread {
-                        if (seq != inlineSessionSeq || inlinePlayer !== exo) return@runOnUiThread
-                        val source = FastPlayerEngine.buildMediaSource(this, url, isLive, detected)
-                        exo.setMediaSource(source)
-                        exo.prepare()
-                        exo.playWhenReady = true
-                    }
-                }.start()
+            }
+            FastPlayerEngine.RecoveryAction.FALLBACK_HLS -> {
+                triedHlsFallback = true
+                loadStreamIntoInlinePlayer(inlineUrl, inlineIsLive, forceHls = true, isReconnect = true)
+            }
+            FastPlayerEngine.RecoveryAction.RECONNECT -> {
+                val delay = FastPlayerEngine.reconnectDelayMs(reconnectAttempts)
+                reconnectAttempts++
+                inlineLoadingGroup.visibility = View.VISIBLE
+                inlineStatusText.visibility = View.VISIBLE
+                inlineStatusText.text = "انقطع البث - إعادة الاتصال (${reconnectAttempts}/${FastPlayerEngine.MAX_AUTO_RECONNECTS})..."
+                inlineContainer.removeCallbacks(reconnectRunnable)
+                inlineContainer.postDelayed(reconnectRunnable, delay)
+            }
+            FastPlayerEngine.RecoveryAction.FATAL -> {
+                waitingForNetworkRestore = true
+                inlineLoadingGroup.visibility = View.GONE
+                inlineStatusText.visibility = View.GONE
+                inlineErrorText.text = "تعذّر تشغيل البث"
+                inlineErrorOverlay.visibility = View.VISIBLE
+                webView.evaluateJavascript("window.__onNativePlayerError && window.__onNativePlayerError();", null)
             }
         }
     }
@@ -414,13 +553,18 @@ class MainActivity : AppCompatActivity() {
     private fun stopInlinePlayer() {
         inlineSessionSeq++
         runOnUiThread {
+            inlineContainer.removeCallbacks(reconnectRunnable)
             inlineOverlay.removeCallbacks(hideOverlayRunnable)
             inlineOverlay.removeCallbacks(progressUpdater)
             inlineOverlay.visibility = View.GONE
+            inlineErrorOverlay.visibility = View.GONE
+            inlineLoadingGroup.visibility = View.GONE
+            inlineStatusText.visibility = View.GONE
             inlineContainer.visibility = View.GONE
-            inlineSpinner.visibility = View.GONE
             inlineSeekBar.progress = 0
             inlineTimeText.text = "00:00 / 00:00"
+            waitingForNetworkRestore = false
+            reconnectAttempts = 0
             inlinePlayer?.stop()
             inlinePlayer?.clearMediaItems()
             inlineUrl = ""
@@ -432,7 +576,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun openPlayer(url: String?, title: String?, isLive: Boolean) {
             val cleanUrl = url?.trim().orEmpty()
-            if (cleanUrl.isEmpty()) return
+            if (!FastPlayerEngine.isAllowedStreamUrl(cleanUrl)) return
             runOnUiThread {
                 inlinePlayer?.pause()
                 startActivity(
@@ -449,7 +593,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun playInline(url: String?, title: String?, isLive: Boolean, x: Int, y: Int, w: Int, h: Int) {
             val cleanUrl = url?.trim().orEmpty()
-            if (cleanUrl.isEmpty()) return
+            if (!FastPlayerEngine.isAllowedStreamUrl(cleanUrl)) return
             startOrSwitchInline(cleanUrl, title.orEmpty(), isLive, x, y, w, h)
         }
 
@@ -467,7 +611,9 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun prewarm(url: String?) {
             val cleanUrl = url?.trim().orEmpty()
-            if (cleanUrl.isNotEmpty()) FastPlayerEngine.prewarm(cleanUrl)
+            if (FastPlayerEngine.isAllowedStreamUrl(cleanUrl)) {
+                FastPlayerEngine.prewarm(cleanUrl)
+            }
         }
 
         @JavascriptInterface
@@ -481,6 +627,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun seekTo(positionMs: Long) {
+            runOnUiThread {
+                val exo = inlinePlayer ?: return@runOnUiThread
+                if (!inlineIsLive) {
+                    exo.seekTo(positionMs.coerceAtLeast(0L))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun seekBy(deltaMs: Long) {
+            runOnUiThread {
+                val exo = inlinePlayer ?: return@runOnUiThread
+                if (!inlineIsLive) {
+                    exo.seekTo((exo.currentPosition + deltaMs).coerceAtLeast(0L))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun retryInline() {
+            runOnUiThread {
+                if (inlineUrl.isNotEmpty()) {
+                    reconnectAttempts = 0
+                    triedHlsFallback = false
+                    loadStreamIntoInlinePlayer(inlineUrl, inlineIsLive, forceHls = false, isReconnect = false)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun setMuted(muted: Boolean) {
             runOnUiThread {
                 inlineMuted = muted
@@ -491,7 +668,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setVolume(volume: Float) {
-            runOnUiThread { inlinePlayer?.volume = volume.coerceIn(0f, 1f) }
+            runOnUiThread {
+                val v = volume.coerceIn(0f, 1f)
+                inlineMuted = (v == 0f)
+                inlinePlayer?.volume = v
+                updateMuteIcon()
+            }
         }
 
         @JavascriptInterface
@@ -573,6 +755,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        inlineContainer.removeCallbacks(reconnectRunnable)
         inlineOverlay.removeCallbacks(progressUpdater)
         inlineOverlay.removeCallbacks(hideOverlayRunnable)
         inlinePlayer?.pause()
@@ -580,6 +763,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try {
+            networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+        } catch (_: Throwable) {
+        }
+        networkCallback = null
+        inlineContainer.removeCallbacks(reconnectRunnable)
         inlineOverlay.removeCallbacks(progressUpdater)
         inlineOverlay.removeCallbacks(hideOverlayRunnable)
         inlinePlayer?.release()

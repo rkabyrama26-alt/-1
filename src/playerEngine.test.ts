@@ -11,7 +11,10 @@ import {
   computeNativeOverlayBounds,
   dispatchAndroidPlayer,
   shouldMuteAutoplay,
-  buildAndroidVideoIntent
+  buildAndroidVideoIntent,
+  isAllowedStreamUrl,
+  classifyNativePlaybackError,
+  computeReconnectDelayMs
 } from './playerEngine';
 
 test('detectStreamFormatFromUrl handles all major video/audio/live formats', () => {
@@ -149,5 +152,73 @@ test('buildAndroidVideoIntent creates system-wide video/* intent without hardcod
   assert.ok(intent.includes('action=android.intent.action.VIEW;'));
   assert.ok(intent.includes('type=video/*;'));
   assert.ok(!intent.includes('package=com.xpola.player'));
+});
+
+test('isAllowedStreamUrl validates safe streaming protocols and blocks dangerous schemes', () => {
+  assert.equal(isAllowedStreamUrl('http://305bo.xgek.codes/live/u/p/123.ts'), true);
+  assert.equal(isAllowedStreamUrl('https://cdn.example.com/live/stream.m3u8'), true);
+  assert.equal(isAllowedStreamUrl('https://cdn.example.com/live/stream.mpd'), true);
+  assert.equal(isAllowedStreamUrl('rtsp://cam.example.com/live'), true);
+  assert.equal(isAllowedStreamUrl('rtmp://live.example.com/app/stream'), true);
+
+  assert.equal(isAllowedStreamUrl('javascript:alert(1)'), false);
+  assert.equal(isAllowedStreamUrl('file:///etc/passwd'), false);
+  assert.equal(isAllowedStreamUrl('content://media/external/video/1'), false);
+  assert.equal(isAllowedStreamUrl(''), false);
+
+  const rejected = dispatchAndroidPlayer(undefined, 'javascript:alert(1)', 'Bad', true);
+  assert.equal(rejected.mode, 'rejected');
+});
+
+test('classifyNativePlaybackError and computeReconnectDelayMs implement smart recovery', () => {
+  assert.equal(
+    classifyNativePlaybackError({
+      errorKind: 'behind_live_window',
+      currentFormat: 'hls',
+      triedHlsFallback: false,
+      reconnectAttempt: 0
+    }),
+    'behind_live_window'
+  );
+  assert.equal(
+    classifyNativePlaybackError({
+      errorKind: 'parsing',
+      currentFormat: 'mpegts',
+      triedHlsFallback: false,
+      reconnectAttempt: 0
+    }),
+    'fallback_hls'
+  );
+  assert.equal(
+    classifyNativePlaybackError({
+      errorKind: 'network',
+      currentFormat: 'hls',
+      triedHlsFallback: false,
+      reconnectAttempt: 1
+    }),
+    'reconnect'
+  );
+  assert.equal(
+    classifyNativePlaybackError({
+      errorKind: 'network',
+      currentFormat: 'hls',
+      triedHlsFallback: false,
+      reconnectAttempt: 3
+    }),
+    'fatal'
+  );
+  assert.equal(
+    classifyNativePlaybackError({
+      errorKind: 'bad_http',
+      httpStatus: 403,
+      currentFormat: 'hls',
+      triedHlsFallback: false,
+      reconnectAttempt: 0
+    }),
+    'fatal'
+  );
+  assert.equal(computeReconnectDelayMs(0), 700);
+  assert.equal(computeReconnectDelayMs(1), 1400);
+  assert.equal(computeReconnectDelayMs(2), 2600);
 });
 

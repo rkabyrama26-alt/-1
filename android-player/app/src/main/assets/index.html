@@ -382,7 +382,8 @@
     border-bottom: none;
   }
 
-  .player-wrap video {
+  .player-wrap video,
+  .player-wrap .native-player-host {
     width: 100%;
     height: 100%;
     display: block;
@@ -1220,7 +1221,8 @@
     border-bottom: none;
   }
 
-  .vod-player-wrap video {
+  .vod-player-wrap video,
+  .vod-player-wrap .native-player-host {
     width: 100%;
     height: 100%;
     display: block;
@@ -2019,7 +2021,8 @@
   video::-moz-media-controls { display: none !important; }
   video::-ms-media-controls { display: none !important; }
 
-  video {
+  video,
+  .native-player-host {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     outline: none;
@@ -2036,7 +2039,8 @@
     background: #000 !important;
     border-radius: 0 !important;
   }
-  .nplayer.pseudo-fullscreen video { width: 100% !important; height: 100% !important; }
+  .nplayer.pseudo-fullscreen video,
+  .nplayer.pseudo-fullscreen .native-player-host { width: 100% !important; height: 100% !important; }
 
   @media (max-width: 400px) {
     .nplayer-volume { width: 44px; }
@@ -2166,7 +2170,7 @@
 
   <div class="channels-view" id="channelsView">
     <div class="player-wrap nplayer nplayer-live controls-hidden" id="chPlayerWrap">
-      <video id="player" playsinline webkit-playsinline x5-playsinline preload="auto" disablePictureInPicture disableremoteplayback poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'%3E%3Crect fill='%23000000' width='16' height='9'/%3E%3C/svg%3E"></video>
+      <div id="player" class="native-player-host" aria-label="مشغل القنوات الأصلي"></div>
 
       <div class="nplayer-ui" id="chPlayerUI">
         <div class="nplayer-top">
@@ -2310,7 +2314,7 @@
 
   <div class="vod-player-view" id="vodPlayerView">
     <div class="vod-player-wrap nplayer" id="vodPlayerWrap">
-      <video id="vodPlayer" playsinline webkit-playsinline x5-playsinline preload="auto" disablePictureInPicture disableremoteplayback poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'%3E%3Crect fill='%23000000' width='16' height='9'/%3E%3C/svg%3E"></video>
+      <div id="vodPlayer" class="native-player-host" aria-label="مشغل الفيديو الأصلي"></div>
 
       <div class="nplayer-ui" id="vodPlayerUI">
         <div class="nplayer-top">
@@ -2604,11 +2608,14 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
-
 <script>
+  function isAllowedStreamUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    var trimmed = url.trim();
+    if (!trimmed || trimmed.length > 4096) return false;
+    return /^(https?|rtsp|rtmp|udp|rtp):\/\//i.test(trimmed);
+  }
+
   function decodeStreamUrl(url) {
     if (!url || typeof url !== 'string') return '';
     var finalUrl = url;
@@ -2616,6 +2623,9 @@
     if (url.indexOf('id=') !== -1) {
         try {
             var encodedPart = url.split('id=')[1].split('&')[0];
+            if (encodedPart && encodedPart.indexOf('%') !== -1) {
+                try { encodedPart = decodeURIComponent(encodedPart); } catch (e) {}
+            }
             if (encodedPart) finalUrl = atob(atob(encodedPart));
         } catch (e) {
             finalUrl = url;
@@ -2628,6 +2638,7 @@
   function playStream(url, title, isLive) {
     if (!url) return;
     var finalUrl = decodeStreamUrl(url);
+    if (!isAllowedStreamUrl(finalUrl)) return;
     var streamTitle = (typeof title === 'string' && title.trim()) ? title.trim() : 'نجم الشاشات';
 
     if (window.AndroidPlayer && typeof window.AndroidPlayer.openPlayer === 'function') {
@@ -3083,12 +3094,8 @@
 
   function closeChannels() {
     document.getElementById('channelsView').classList.remove('active');
-    const player = document.getElementById('player');
-    try { player.pause(); } catch(e){}
     if (chStreamHandle) { try { chStreamHandle.destroy(); } catch(e){} chStreamHandle = null; }
     flushChannelsTempMemory();
-    player.removeAttribute('src');
-    player.load();
     const titleEl = document.getElementById('chPlayerTitle');
     if (titleEl) titleEl.textContent = '—';
     activeStreamId = null;
@@ -3468,9 +3475,6 @@
 
     if (playerMode === 'external') {
       if (chStreamHandle) { try { chStreamHandle.destroy(); } catch(e){} chStreamHandle = null; }
-      try { player.pause(); } catch(e){}
-      player.removeAttribute('src');
-      player.load();
       playStream(url, chTitle, true);
       return;
     }
@@ -3862,11 +3866,6 @@
       return;
     }
 
-    try { player.pause(); } catch(e){}
-    player.removeAttribute('src');
-    player.load();
-    player.muted = false;
-
     vodStreamHandle = attachStream(player, url, {
       live: false,
       title: title || '—',
@@ -3878,14 +3877,10 @@
 
   function closeVodPlayer() {
     const view = document.getElementById('vodPlayerView');
-    const player = document.getElementById('vodPlayer');
     view.classList.remove('active');
     const wrap = document.getElementById('vodPlayerWrap');
     if (wrap) wrap.classList.remove('pseudo-fullscreen');
     if (vodStreamHandle) { try { vodStreamHandle.destroy(); } catch(e){} vodStreamHandle = null; }
-    try { player.pause(); } catch(e){}
-    player.removeAttribute('src');
-    player.load();
   }
 
   function escapeHtml(s) {
@@ -3898,12 +3893,13 @@
   let vodStreamHandle = null;
 
   /* ============================================================
-     محرك تشغيل فائق السرعة لجميع صيغ الروابط
-     - تشغيل فوري بدون إعادة محاولة (Zero-Retry)
-     - دعم جميع الصيغ: HLS (.m3u8), DASH (.mpd), MPEG-TS (.ts), FLV (.flv),
-       MP4/MKV/WEBM/MOV/AAC/MP3/OGG والروابط بدون امتداد عبر الفحص السريع
-     - ذاكرة مؤقتة (Temporary Memory) في RAM لتخزين صيغ الروابط والمانيفست المسبق
+     جسر مشغل أندرويد الأصلي (Google ExoPlayer / AndroidX Media3)
+     - يلغي مشغل HTML5/JS بالكامل ويربط التطبيق بالمشغل الأصلي
+     - يدعم جميع الصيغ (HLS/M3U8, MPEG-DASH/MPD, TS, FLV, MP4, MKV, RTSP, RTMP, Xtream Codes)
+     - يدعم التشغيل السريع، الجودات، إعادة الاتصال، ملء الشاشة، الصوت، التقديم والتأخير
      ============================================================ */
+  const prewarmedOrigins = new Set();
+
   function createTempMemoryCache(maxEntries, defaultTtlMs) {
     const store = new Map();
     return {
@@ -3918,16 +3914,10 @@
         store.set(key, entry);
         return entry.value;
       },
-      take(key) {
-        const val = this.get(key);
-        if (val !== undefined) store.delete(key);
-        return val;
-      },
       set(key, value, ttlMs) {
         const ttl = typeof ttlMs === 'number' ? ttlMs : defaultTtlMs;
-        if (store.has(key)) {
-          store.delete(key);
-        } else if (store.size >= maxEntries) {
+        if (store.has(key)) store.delete(key);
+        else if (store.size >= maxEntries) {
           const oldest = store.keys().next().value;
           if (oldest !== undefined) store.delete(oldest);
         }
@@ -3938,168 +3928,6 @@
   }
 
   const streamFormatCache = createTempMemoryCache(300, 30 * 60 * 1000);
-  const manifestTempCache = createTempMemoryCache(24, 4500);
-  const prewarmedOrigins = new Set();
-  let activePrewarmCtrl = null;
-
-  function detectStreamFormatFromUrl(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') return 'unknown';
-    const cached = streamFormatCache.get(rawUrl);
-    if (cached) return cached;
-
-    const cleanUrl = rawUrl.trim().split('#')[0];
-    const parts = cleanUrl.split('?');
-    const lowerPath = (parts[0] || '').toLowerCase();
-    const lowerQuery = (parts[1] || '').toLowerCase();
-    const lowerFull = cleanUrl.toLowerCase();
-
-    let fmt = 'unknown';
-    if (
-      /\.m3u8?$/.test(lowerPath) ||
-      /(?:^|[&?])(?:format|type|output|ext)=m3u8?(?:&|$)/.test('?' + lowerQuery) ||
-      /\/hls\//.test(lowerPath) ||
-      /\.m3u8(?:[/?&]|$)/.test(lowerFull)
-    ) {
-      fmt = 'hls';
-    } else if (
-      /\.mpd$/.test(lowerPath) ||
-      /(?:^|[&?])(?:format|type|output|ext)=(?:mpd|dash)(?:&|$)/.test('?' + lowerQuery) ||
-      /\/dash\//.test(lowerPath) ||
-      /\.mpd(?:[/?&]|$)/.test(lowerFull)
-    ) {
-      fmt = 'dash';
-    } else if (
-      /\.(?:ts|m2ts|mts)$/.test(lowerPath) ||
-      /(?:^|[&?])(?:format|type|output|ext)=(?:ts|mpegts)(?:&|$)/.test('?' + lowerQuery)
-    ) {
-      fmt = 'mpegts';
-    } else if (
-      /\.flv$/.test(lowerPath) ||
-      /(?:^|[&?])(?:format|type|output|ext)=flv(?:&|$)/.test('?' + lowerQuery)
-    ) {
-      fmt = 'flv';
-    } else if (
-      /\.(?:mp4|m4v|mov|mkv|webm|ogv|ogg|mp3|aac|m4a|wav|opus|3gp)$/.test(lowerPath) ||
-      /(?:^|[&?])(?:format|type|output|ext)=(?:mp4|mkv|webm|mp3|aac)(?:&|$)/.test('?' + lowerQuery)
-    ) {
-      fmt = 'native';
-    }
-
-    if (fmt !== 'unknown') {
-      streamFormatCache.set(rawUrl, fmt);
-    }
-    return fmt;
-  }
-
-  function detectFormatFromHeadersAndBytes(contentType, bytes) {
-    const ct = (contentType || '').toLowerCase();
-    if (ct.includes('mpegurl') || ct.includes('x-mpegurl') || ct.includes('vnd.apple.mpegurl')) return 'hls';
-    if (ct.includes('dash+xml')) return 'dash';
-    if (ct.includes('mp2t') || ct.includes('video/mpeg')) return 'mpegts';
-    if (ct.includes('x-flv') || ct.includes('video/flv')) return 'flv';
-    if (ct.includes('video/mp4') || ct.includes('video/webm') || ct.includes('video/x-matroska') || ct.includes('video/quicktime') || ct.includes('audio/')) return 'native';
-
-    if (bytes && bytes.length > 0) {
-      let head = '';
-      const limit = Math.min(bytes.length, 64);
-      for (let i = 0; i < limit; i++) {
-        const b = bytes[i];
-        head += (b >= 32 && b < 127) ? String.fromCharCode(b) : ' ';
-      }
-      if (head.includes('#EXTM3U')) return 'hls';
-      if (head.includes('<MPD')) return 'dash';
-      if (bytes[0] === 0x46 && bytes[1] === 0x4c && bytes[2] === 0x56) return 'flv';
-      if (bytes[0] === 0x47 && (bytes.length < 189 || bytes[188] === 0x47)) return 'mpegts';
-      if (head.includes('ftyp') || (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)) return 'native';
-    }
-    return 'unknown';
-  }
-
-  async function sniffStreamFormat(url, signal) {
-    const quick = detectStreamFormatFromUrl(url);
-    if (quick !== 'unknown') return quick;
-
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 1800);
-    const onOuterAbort = () => { try { ctrl.abort(); } catch(e){} };
-    if (signal) signal.addEventListener('abort', onOuterAbort, { once: true });
-
-    try {
-      // Try lightweight HEAD first so live stream connection slots aren't held
-      try {
-        const headResp = await fetch(url, {
-          method: 'HEAD',
-          cache: 'no-store',
-          credentials: 'omit',
-          signal: ctrl.signal
-        });
-        if (headResp && headResp.ok) {
-          const redirFmt = detectStreamFormatFromUrl(headResp.url || '');
-          if (redirFmt !== 'unknown') {
-            clearTimeout(timer);
-            streamFormatCache.set(url, redirFmt);
-            return redirFmt;
-          }
-          const hct = headResp.headers ? headResp.headers.get('content-type') : '';
-          const hFmt = detectFormatFromHeadersAndBytes(hct, null);
-          if (hFmt !== 'unknown') {
-            clearTimeout(timer);
-            streamFormatCache.set(url, hFmt);
-            return hFmt;
-          }
-        }
-      } catch (e) {
-        if (ctrl.signal.aborted) throw e;
-      }
-
-      const resp = await fetch(url, {
-        method: 'GET',
-        headers: { 'Range': 'bytes=0-511' },
-        cache: 'no-store',
-        credentials: 'omit',
-        signal: ctrl.signal
-      });
-      clearTimeout(timer);
-      const finalUrlFmt = detectStreamFormatFromUrl(resp.url || '');
-      if (finalUrlFmt !== 'unknown') {
-        try { resp.body && await resp.body.cancel(); } catch(e){}
-        streamFormatCache.set(url, finalUrlFmt);
-        return finalUrlFmt;
-      }
-
-      const ct = resp.headers ? resp.headers.get('content-type') : '';
-      let fmt = detectFormatFromHeadersAndBytes(ct, null);
-      if (fmt === 'unknown' && resp.body && resp.body.getReader) {
-        const reader = resp.body.getReader();
-        const chunk = await reader.read();
-        try { await reader.cancel(); } catch(e){}
-        if (chunk && chunk.value) {
-          fmt = detectFormatFromHeadersAndBytes(ct, chunk.value);
-          if (fmt === 'hls') {
-            try {
-              const txt = new TextDecoder().decode(chunk.value);
-              if (txt.includes('#EXTM3U')) {
-                manifestTempCache.set(url, { text: txt, url: resp.url || url });
-              }
-            } catch(e){}
-          }
-        }
-      } else {
-        try { resp.body && await resp.body.cancel(); } catch(e){}
-      }
-
-      if (fmt === 'unknown') {
-        fmt = /\/live\//i.test(url) ? 'mpegts' : 'native';
-      }
-      streamFormatCache.set(url, fmt);
-      return fmt;
-    } catch (e) {
-      clearTimeout(timer);
-      return /\/live\//i.test(url) ? 'mpegts' : 'native';
-    } finally {
-      if (signal) signal.removeEventListener('abort', onOuterAbort);
-    }
-  }
 
   function ensurePreconnect(url) {
     try {
@@ -4117,614 +3945,237 @@
   function prewarmStream(url) {
     if (!url) return;
     const cleanUrl = decodeStreamUrl(url);
+    if (!isAllowedStreamUrl(cleanUrl)) return;
     if (window.AndroidPlayer && typeof window.AndroidPlayer.prewarm === 'function') {
       try { window.AndroidPlayer.prewarm(cleanUrl); } catch(e){}
       return;
     }
     ensurePreconnect(cleanUrl);
-    const fmt = detectStreamFormatFromUrl(cleanUrl);
-    if (fmt !== 'hls') return;
-    if (manifestTempCache.get(cleanUrl)) return;
-
-    if (activePrewarmCtrl) {
-      try { activePrewarmCtrl.abort(); } catch(e){}
-    }
-    const ctrl = new AbortController();
-    activePrewarmCtrl = ctrl;
-    const timer = setTimeout(() => { try { ctrl.abort(); } catch(e){} }, 1800);
-
-    fetch(cleanUrl, {
-      method: 'GET',
-      cache: 'no-store',
-      credentials: 'omit',
-      signal: ctrl.signal
-    }).then(res => {
-      clearTimeout(timer);
-      if (!res || !res.ok) return;
-      return res.text().then(text => {
-        if (text && text.includes('#EXTM3U')) {
-          manifestTempCache.set(cleanUrl, { text, url: res.url || cleanUrl });
-        }
-      });
-    }).catch(() => {
-      clearTimeout(timer);
-    });
   }
 
   function flushChannelsTempMemory() {
-    if (activePrewarmCtrl) {
-      try { activePrewarmCtrl.abort(); } catch(e){}
-      activePrewarmCtrl = null;
-    }
-    manifestTempCache.clear();
+    streamFormatCache.clear();
   }
 
-  function createTempCachedHlsLoader(BaseLoader) {
-    return class TempCachedHlsLoader extends BaseLoader {
-      load(context, config, callbacks) {
-        if (context && context.type === 'manifest') {
-          const cached = manifestTempCache.take(context.url);
-          if (cached && cached.text) {
-            const now = performance.now();
-            const len = cached.text.length;
-            const stats = {
-              aborted: false,
-              loaded: len,
-              total: len,
-              chunkCount: 1,
-              bwEstimate: 0,
-              loading: { start: now, first: now, end: now },
-              parsing: { start: 0, end: 0 },
-              buffering: { start: 0, end: 0 }
-            };
-            queueMicrotask(() => {
-              if (callbacks && callbacks.onSuccess) {
-                callbacks.onSuccess({ url: cached.url || context.url, data: cached.text }, stats, context, null);
-              }
-            });
-            return;
-          }
-        }
-        return super.load(context, config, callbacks);
+  const AndroidNativeBridge = {
+    getBridge() {
+      return (typeof window !== 'undefined' && window.AndroidPlayer && typeof window.AndroidPlayer.playInline === 'function')
+        ? window.AndroidPlayer
+        : null;
+    },
+    isAvailable() {
+      return !!this.getBridge();
+    },
+    decodeUrl(url) {
+      return decodeStreamUrl(url);
+    },
+    isAllowedUrl(url) {
+      return isAllowedStreamUrl(url);
+    },
+    prewarm(url) {
+      prewarmStream(url);
+    },
+    setMuted(muted) {
+      const b = this.getBridge();
+      if (b && typeof b.setMuted === 'function') b.setMuted(!!muted);
+    },
+    setVolume(vol) {
+      const b = this.getBridge();
+      if (b && typeof b.setVolume === 'function') b.setVolume(Math.max(0, Math.min(1, Number(vol) || 0)));
+    },
+    seekBy(deltaMs) {
+      const b = this.getBridge();
+      if (b && typeof b.seekBy === 'function') b.seekBy(Math.round(deltaMs));
+    },
+    toggleStretch(stretched) {
+      const b = this.getBridge();
+      if (b && typeof b.toggleStretch === 'function') b.toggleStretch(!!stretched);
+    },
+    openFullscreen(url, title, live) {
+      const cleanUrl = decodeStreamUrl(url);
+      if (!isAllowedStreamUrl(cleanUrl)) return false;
+      const b = this.getBridge();
+      if (b && typeof b.openPlayer === 'function') {
+        if (typeof b.pauseInline === 'function') b.pauseInline();
+        b.openPlayer(cleanUrl, title || 'نجم الشاشات', !!live);
+        return true;
       }
-    };
-  }
+      playStream(cleanUrl, title || 'نجم الشاشات', !!live);
+      return false;
+    },
+    attachStream(hostNode, url, optsOrTitle, maybeOpts) {
+      let opts = {};
+      if (typeof optsOrTitle === 'string') {
+        opts = Object.assign({}, maybeOpts || {}, { title: optsOrTitle });
+      } else {
+        opts = optsOrTitle || {};
+      }
+      return attachStream(hostNode, url, opts);
+    }
+  };
+  window.AndroidNativeBridge = AndroidNativeBridge;
 
-  function attachStream(video, url, opts) {
+  function attachStream(hostNode, url, opts) {
     opts = opts || {};
     const live = !!opts.live;
+    const hostEl = (hostNode && hostNode.parentElement) ? hostNode.parentElement : hostNode;
+    const androidBridge = AndroidNativeBridge.getBridge();
 
-    const androidBridge = (typeof window !== 'undefined' && window.AndroidPlayer && typeof window.AndroidPlayer.playInline === 'function')
-      ? window.AndroidPlayer
-      : null;
+    let destroyed = false;
+    let currentUrl = decodeStreamUrl(url);
+    let currentTitle = opts.title || 'نجم الشاشات';
+    let currentMuted = !!opts.muted;
+    let currentVolume = 1;
+    let currentPaused = false;
+    let currentLevel = -1;
+    let currentStretched = false;
 
-    if (androidBridge) {
-      let nativeDestroyed = false;
-      let nativeTitle = opts.title || 'نجم الشاشات';
-      const hostEl = video.parentElement || video;
+    function measureBounds() {
+      if (!hostEl || !hostEl.getBoundingClientRect) return { x: 0, y: 0, width: 1, height: 1 };
+      const rect = hostEl.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      return {
+        x: Math.max(0, Math.round(rect.left * dpr)),
+        y: Math.max(0, Math.round(rect.top * dpr)),
+        width: Math.max(1, Math.round(rect.width * dpr)),
+        height: Math.max(1, Math.round(rect.height * dpr))
+      };
+    }
 
-      function measureBounds() {
-        const rect = hostEl.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
-        return {
-          x: Math.max(0, Math.round(rect.left * dpr)),
-          y: Math.max(0, Math.round(rect.top * dpr)),
-          width: Math.max(1, Math.round(rect.width * dpr)),
-          height: Math.max(1, Math.round(rect.height * dpr))
-        };
-      }
+    let resizeObserver = null;
+    if (androidBridge && hostEl && typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        if (destroyed || typeof androidBridge.updateInlineBounds !== 'function') return;
+        const b = measureBounds();
+        androidBridge.updateInlineBounds(b.x, b.y, b.width, b.height);
+      });
+      resizeObserver.observe(hostEl);
+    }
 
+    function bindCallbacks() {
       window.__onNativePlayerReady = () => {
-        if (!nativeDestroyed && opts.onReady) opts.onReady();
+        if (!destroyed && opts.onReady) opts.onReady();
       };
       window.__onNativePlayerError = () => {
-        if (!nativeDestroyed && opts.onError) opts.onError();
+        if (!destroyed && opts.onError) opts.onError();
       };
+    }
 
-      let resizeObserver = null;
-      if (typeof ResizeObserver === 'function') {
-        resizeObserver = new ResizeObserver(() => {
-          if (nativeDestroyed || typeof androidBridge.updateInlineBounds !== 'function') return;
-          const b = measureBounds();
-          androidBridge.updateInlineBounds(b.x, b.y, b.width, b.height);
-        });
-        resizeObserver.observe(hostEl);
+    function startPlayback(targetUrl) {
+      currentUrl = decodeStreamUrl(targetUrl);
+      if (!isAllowedStreamUrl(currentUrl)) {
+        if (!destroyed && opts.onError) opts.onError();
+        return;
       }
+      currentPaused = false;
+      currentLevel = -1;
+      bindCallbacks();
 
-      let nativeMuted = !!opts.muted;
-      const startNative = (targetUrl) => {
+      if (androidBridge) {
         const b = measureBounds();
-        androidBridge.playInline(decodeStreamUrl(targetUrl), nativeTitle, live, b.x, b.y, b.width, b.height);
+        androidBridge.playInline(currentUrl, currentTitle, live, b.x, b.y, b.width, b.height);
         if (typeof androidBridge.setMuted === 'function') {
-          androidBridge.setMuted(nativeMuted);
-        }
-      };
-
-      startNative(url);
-
-      return {
-        destroy: () => {
-          nativeDestroyed = true;
-          if (resizeObserver) { try { resizeObserver.disconnect(); } catch(e){} resizeObserver = null; }
-          window.__onNativePlayerReady = null;
-          window.__onNativePlayerError = null;
-          if (typeof androidBridge.stopInline === 'function') androidBridge.stopInline();
-        },
-        levels: () => {
-          if (typeof androidBridge.getQualities !== 'function') return [];
-          try {
-            const parsed = JSON.parse(androidBridge.getQualities() || '[]');
-            return Array.isArray(parsed) ? parsed : [];
-          } catch(e) { return []; }
-        },
-        setLevel: (i) => {
-          if (typeof androidBridge.setQuality === 'function') androidBridge.setQuality(i);
-        },
-        getLevel: () => -1,
-        switch: (newUrl, newOpts) => {
-          if (nativeDestroyed) return;
-          newOpts = newOpts || {};
-          if (newOpts.title) nativeTitle = newOpts.title;
-          if (newOpts.onReady) opts.onReady = newOpts.onReady;
-          if (newOpts.onError) opts.onError = newOpts.onError;
-          if (newOpts.muted !== undefined) nativeMuted = !!newOpts.muted;
-          startNative(newUrl);
-        }
-      };
-    }
-
-    let hlsInst = null, tsInst = null, dashInst = null, destroyed = false;
-    let currentFormat = null;
-    let stallTimer = null;
-    let syncTimer = null;
-    let mediaEventsCtrl = null;
-    let sniffCtrl = null;
-    let netProfile = 'strong';
-    let manualLevelLocked = false;
-
-    function clearTimersAndMediaEvents() {
-      if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
-      if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
-      if (mediaEventsCtrl) { try { mediaEventsCtrl.abort(); } catch(e){} mediaEventsCtrl = null; }
-      if (sniffCtrl) { try { sniffCtrl.abort(); } catch(e){} sniffCtrl = null; }
-    }
-
-    function detectNetProfile() {
-      try {
-        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-        if (conn) {
-          if (conn.saveData) return 'weak';
-          const et = String(conn.effectiveType || '').toLowerCase();
-          if (et === 'slow-2g' || et === '2g' || et === '3g') return 'weak';
-          if (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 2.0) return 'weak';
-          if (typeof conn.rtt === 'number' && conn.rtt > 350) return 'weak';
-        }
-      } catch(e){}
-      return 'strong';
-    }
-
-    function jumpToLiveEdge() {
-      if (destroyed || !live) return;
-      try {
-        let target = null;
-        if (hlsInst && typeof hlsInst.liveSyncPosition === 'number' && isFinite(hlsInst.liveSyncPosition) && hlsInst.liveSyncPosition > 0) {
-          target = hlsInst.liveSyncPosition;
-        } else if (video.buffered && video.buffered.length > 0) {
-          const end = video.buffered.end(video.buffered.length - 1);
-          if (isFinite(end) && end > 0.4) target = Math.max(0, end - 0.35);
-        } else if (video.seekable && video.seekable.length > 0) {
-          const sEnd = video.seekable.end(video.seekable.length - 1);
-          if (isFinite(sEnd) && sEnd > 0.4) target = Math.max(0, sEnd - 0.35);
-        }
-        if (target !== null && Math.abs(video.currentTime - target) > 0.6) {
-          video.currentTime = target;
-        }
-      } catch(e){}
-    }
-
-    function startLiveGuard() {
-      if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
-      if (!live) return;
-      syncTimer = setInterval(() => {
-        if (destroyed || video.paused) return;
-        try {
-          if (video.buffered && video.buffered.length > 0) {
-            const end = video.buffered.end(video.buffered.length - 1);
-            const lag = end - video.currentTime;
-            if (lag > 3.2) {
-              jumpToLiveEdge();
-            }
-          }
-        } catch(e){}
-      }, 1500);
-    }
-
-    function tryPlay() {
-      try {
-        const p = video.play();
-        if (p && p.catch) {
-          p.catch(() => {
-            video.muted = true;
-            const p2 = video.play();
-            if (p2 && p2.catch) p2.catch(() => {});
-          });
-        }
-      } catch (e) {}
-    }
-
-    function teardownEngine() {
-      clearTimersAndMediaEvents();
-      if (hlsInst) { try { hlsInst.destroy(); } catch(e){} hlsInst = null; }
-      if (tsInst) { try { tsInst.destroy(); } catch(e){} tsInst = null; }
-      if (dashInst) { try { dashInst.reset(); } catch(e){} dashInst = null; }
-      try {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-      } catch(e){}
-      currentFormat = null;
-    }
-
-    function cleanup() {
-      destroyed = true;
-      teardownEngine();
-    }
-
-    function fail() {
-      if (destroyed) return;
-      if (opts.onError) opts.onError();
-    }
-
-    function ready() {
-      if (destroyed) return;
-      if (live) {
-        jumpToLiveEdge();
-        startLiveGuard();
-      }
-      if (opts.onReady) opts.onReady();
-      tryPlay();
-    }
-
-    function buildHlsConfig(profile) {
-      const isWeak = profile === 'weak';
-      const BaseLoader = window.Hls && Hls.DefaultConfig && Hls.DefaultConfig.loader;
-      return {
-        enableWorker: true,
-        enableSoftwareAES: true,
-        loader: BaseLoader ? createTempCachedHlsLoader(BaseLoader) : undefined,
-        lowLatencyMode: live,
-        liveSyncDurationCount: live ? (isWeak ? 1.5 : 2) : 0,
-        liveMaxLatencyDurationCount: live ? (isWeak ? 3 : 4) : 0,
-        liveDurationInfinity: live,
-        liveBackBufferLength: live ? (isWeak ? 2 : 6) : 0,
-
-        maxBufferLength: live ? (isWeak ? 8 : 14) : (isWeak ? 12 : 30),
-        maxMaxBufferLength: live ? (isWeak ? 12 : 24) : (isWeak ? 18 : 60),
-        maxBufferSize: isWeak ? (12 * 1024 * 1024) : (28 * 1024 * 1024),
-        backBufferLength: live ? (isWeak ? 3 : 8) : (isWeak ? 5 : 15),
-        maxBufferHole: 0.2,
-
-        manifestLoadingMaxRetry: 0,
-        manifestLoadingRetryDelay: 0,
-        levelLoadingMaxRetry: 0,
-        levelLoadingRetryDelay: 0,
-        fragLoadingMaxRetry: 0,
-        fragLoadingRetryDelay: 0,
-        keyLoadingMaxRetry: 0,
-        keyLoadingRetryDelay: 0,
-        nudgeMaxRetry: 0,
-
-        manifestLoadingTimeOut: 3500,
-        levelLoadingTimeOut: 3500,
-        fragLoadingTimeOut: 6000,
-
-        startLevel: isWeak ? 0 : -1,
-        capLevelToPlayerSize: true,
-        capLevelOnFPSDrop: true,
-        abrEwmaDefaultEstimate: isWeak ? 600000 : 1800000,
-        abrEwmaFastLive: 2.0,
-        abrEwmaSlowLive: 5.0,
-        abrBandWidthFactor: isWeak ? 0.75 : 0.9,
-        abrBandWidthUpFactor: isWeak ? 0.6 : 0.9,
-        abrMaxWithRealBitrate: true,
-
-        testBandwidth: false,
-        progressive: true,
-        startFragPrefetch: true,
-        autoStartLoad: true,
-
-        xhrSetup: function(xhr) {
-          xhr.timeout = 6000;
-          xhr.withCredentials = false;
-        },
-
-        fetchSetup: function(context, initParams) {
-          initParams.credentials = 'omit';
-          initParams.cache = 'no-store';
-          return new Request(context.url, initParams);
-        }
-      };
-    }
-
-    function applyProfileToHls(profile) {
-      if (!hlsInst || destroyed) return;
-      const isWeak = profile === 'weak';
-      try {
-        if (isWeak) {
-          hlsInst.autoLevelCapping = 0;
-          if (!manualLevelLocked && hlsInst.levels && hlsInst.levels.length > 0) {
-            let minIdx = 0;
-            let minBr = hlsInst.levels[0].bitrate || Infinity;
-            for (let i = 1; i < hlsInst.levels.length; i++) {
-              const br = hlsInst.levels[i].bitrate || Infinity;
-              if (br < minBr) { minBr = br; minIdx = i; }
-            }
-            hlsInst.currentLevel = minIdx;
-          }
-        } else {
-          hlsInst.autoLevelCapping = -1;
-          if (!manualLevelLocked) hlsInst.currentLevel = -1;
-        }
-      } catch(e){}
-    }
-
-    function bindNativeVideoEvents() {
-      if (mediaEventsCtrl) { try { mediaEventsCtrl.abort(); } catch(e){} }
-      mediaEventsCtrl = new AbortController();
-      const sig = mediaEventsCtrl.signal;
-      video.addEventListener('loadedmetadata', ready, { once: true, signal: sig });
-      video.addEventListener('canplay', () => { tryPlay(); }, { once: true, signal: sig });
-      video.addEventListener('error', fail, { once: true, signal: sig });
-    }
-
-    function startWithFormat(targetUrl, fmt) {
-      if (destroyed) return;
-      currentFormat = fmt;
-      netProfile = detectNetProfile();
-      ensurePreconnect(targetUrl);
-
-      if (fmt === 'hls') {
-        if (window.Hls && Hls.isSupported()) {
-          hlsInst = new Hls(buildHlsConfig(netProfile));
-          hlsInst.loadSource(targetUrl);
-          hlsInst.attachMedia(video);
-
-          hlsInst.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (destroyed) return;
-            applyProfileToHls(netProfile);
-            ready();
-          });
-
-          hlsInst.on(Hls.Events.FRAG_LOADED, (evt, data) => {
-            if (destroyed || !hlsInst) return;
-            if (video.paused && !opts.userPaused) tryPlay();
-            if (manualLevelLocked) return;
-            try {
-              const stats = data && data.frag && data.frag.stats;
-              if (stats && stats.loading) {
-                const durMs = Math.max((stats.loading.end || 0) - (stats.loading.start || 0), 1);
-                const bytes = stats.loaded || stats.total || 0;
-                if (bytes > 0) {
-                  const bps = (bytes * 8 * 1000) / durMs;
-                  if (bps < 1200000 && hlsInst.levels && hlsInst.levels.length > 1) {
-                    hlsInst.autoLevelCapping = 0;
-                    hlsInst.nextLevel = 0;
-                  } else if (bps > 2800000) {
-                    hlsInst.autoLevelCapping = -1;
-                  }
-                }
-              }
-            } catch(e){}
-          });
-
-          hlsInst.on(Hls.Events.ERROR, (evt, data) => {
-            if (destroyed) return;
-            if (data && data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
-              if (stallTimer) clearTimeout(stallTimer);
-              stallTimer = setTimeout(() => {
-                if (!destroyed && live) jumpToLiveEdge();
-              }, 250);
-              return;
-            }
-            if (data && data.fatal) {
-              try { hlsInst.destroy(); } catch(e){}
-              hlsInst = null;
-              fail();
-            }
-          });
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          bindNativeVideoEvents();
-          video.src = targetUrl;
-          video.load();
-        } else {
-          fail();
+          androidBridge.setMuted(currentMuted);
         }
         return;
       }
 
-      if (fmt === 'dash') {
-        if (window.dashjs && dashjs.MediaPlayer) {
-          dashInst = dashjs.MediaPlayer().create();
-          dashInst.updateSettings({
-            streaming: {
-              liveCatchup: { enabled: live },
-              abr: { autoSwitchBitrate: { video: true, audio: true } },
-              buffer: {
-                fastSwitchEnabled: true,
-                bufferTimeAtTopQuality: live ? 6 : 15,
-                bufferTimeAtTopQualityLongForm: live ? 8 : 20,
-                stableBufferTime: live ? 3 : 8,
-                bufferPruningInterval: 5
-              },
-              retryAttempts: {
-                MPD: 0, XLinkExpansion: 0, MediaSegment: 0,
-                InitializationSegment: 0, BitstreamSwitchingSegment: 0, IndexSegment: 0, other: 0
-              },
-              retryIntervals: {
-                MPD: 0, XLinkExpansion: 0, MediaSegment: 0,
-                InitializationSegment: 0, BitstreamSwitchingSegment: 0, IndexSegment: 0, other: 0
-              }
-            }
-          });
-          dashInst.on(dashjs.MediaPlayer.events.STREAM_INITIALIZED, ready);
-          dashInst.on(dashjs.MediaPlayer.events.ERROR, () => {
-            if (destroyed) return;
-            try { dashInst.reset(); } catch(e){}
-            dashInst = null;
-            fail();
-          });
-          dashInst.initialize(video, targetUrl, true);
-        } else {
-          bindNativeVideoEvents();
-          video.src = targetUrl;
-          video.load();
+      // خارج تطبيق الأندرويد (معاينة المتصفح): إشعار الجاهزية دون تشغيل HTML5 فيديو
+      queueMicrotask(() => {
+        if (!destroyed && opts.onReady) opts.onReady();
+      });
+    }
+
+    startPlayback(url);
+
+    return {
+      destroy: () => {
+        destroyed = true;
+        if (resizeObserver) { try { resizeObserver.disconnect(); } catch(e){} resizeObserver = null; }
+        window.__onNativePlayerReady = null;
+        window.__onNativePlayerError = null;
+        if (androidBridge && typeof androidBridge.stopInline === 'function') {
+          androidBridge.stopInline();
         }
-        return;
-      }
-
-      if ((fmt === 'mpegts' || fmt === 'flv') && window.mpegts && mpegts.isSupported()) {
-        const isWeak = netProfile === 'weak';
-        tsInst = mpegts.createPlayer({
-          type: fmt === 'flv' ? 'flv' : 'mpegts',
-          isLive: live,
-          url: targetUrl,
-          hasAudio: true,
-          hasVideo: true
-        }, {
-          enableWorker: true,
-          enableStashBuffer: false,
-          stashInitialSize: isWeak ? 32 : 96,
-          liveBufferLatencyChasing: live,
-          liveBufferLatencyMaxLatency: live ? (isWeak ? 2.5 : 3.5) : 8,
-          liveBufferLatencyMinRemain: live ? 0.8 : 2,
-          autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: live ? (isWeak ? 4 : 10) : 20,
-          autoCleanupMinBackwardDuration: live ? (isWeak ? 2 : 5) : 10,
-          lazyLoad: false,
-          lazyLoadMaxDuration: 30,
-          lazyLoadRecoverDuration: 4,
-          fixAudioTimestampGap: true,
-          accurateSeek: false
-        });
-        tsInst.attachMediaElement(video);
-        tsInst.load();
-        tsInst.on(mpegts.Events.ERROR, () => {
-          if (destroyed) return;
-          try { tsInst.destroy(); } catch(e){}
-          tsInst = null;
-          fail();
-        });
-        bindNativeVideoEvents();
-        return;
-      }
-
-      bindNativeVideoEvents();
-      video.src = targetUrl;
-      video.load();
-    }
-
-    function launch(targetUrl) {
-      if (destroyed) return;
-      const decodedUrl = decodeStreamUrl(targetUrl);
-      const detected = detectStreamFormatFromUrl(decodedUrl);
-      if (detected !== 'unknown') {
-        startWithFormat(decodedUrl, detected);
-      } else {
-        sniffCtrl = new AbortController();
-        sniffStreamFormat(decodedUrl, sniffCtrl.signal).then((fmt) => {
-          if (!destroyed) startWithFormat(decodedUrl, fmt);
-        });
-      }
-    }
-
-    if (opts.muted !== undefined) video.muted = !!opts.muted;
-    launch(url);
-
-    const handle = {
-      destroy: cleanup,
+      },
       levels: () => {
-        if (hlsInst && hlsInst.levels) {
-          return hlsInst.levels.map(l => ({ height: l.height, bitrate: l.bitrate }));
-        }
-        if (dashInst && dashInst.getBitrateInfoListFor) {
-          try {
-            return (dashInst.getBitrateInfoListFor('video') || []).map(b => ({ height: b.height, bitrate: b.bitrate }));
-          } catch(e) {}
-        }
-        return [];
+        if (!androidBridge || typeof androidBridge.getQualities !== 'function') return [];
+        try {
+          const parsed = JSON.parse(androidBridge.getQualities() || '[]');
+          return Array.isArray(parsed) ? parsed : [];
+        } catch(e) { return []; }
       },
       setLevel: (i) => {
-        manualLevelLocked = (i !== -1);
-        if (hlsInst) {
-          if (i === -1) {
-            hlsInst.autoLevelCapping = (netProfile === 'weak') ? 0 : -1;
-            hlsInst.currentLevel = (netProfile === 'weak') ? 0 : -1;
-          } else {
-            hlsInst.currentLevel = i;
-          }
-        } else if (dashInst && dashInst.updateSettings) {
-          if (i === -1) {
-            dashInst.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: true } } } });
-          } else {
-            dashInst.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: false } } } });
-            dashInst.setQualityFor('video', i, true);
-          }
+        currentLevel = i;
+        if (androidBridge && typeof androidBridge.setQuality === 'function') {
+          androidBridge.setQuality(i);
         }
       },
-      getLevel: () => {
-        if (hlsInst) return hlsInst.currentLevel;
-        if (dashInst && dashInst.getSettings) {
-          try {
-            const auto = dashInst.getSettings().streaming.abr.autoSwitchBitrate.video;
-            return auto ? -1 : dashInst.getQualityFor('video');
-          } catch(e) {}
-        }
-        return -1;
+      getLevel: () => currentLevel,
+      pause: () => {
+        currentPaused = true;
+        if (androidBridge && typeof androidBridge.pauseInline === 'function') androidBridge.pauseInline();
       },
-      switch: function(newUrl, newOpts) {
+      resume: () => {
+        currentPaused = false;
+        if (androidBridge && typeof androidBridge.resumeInline === 'function') androidBridge.resumeInline();
+      },
+      isPaused: () => currentPaused,
+      setMuted: (muted) => {
+        currentMuted = !!muted;
+        if (androidBridge && typeof androidBridge.setMuted === 'function') androidBridge.setMuted(currentMuted);
+      },
+      isMuted: () => currentMuted,
+      setVolume: (vol) => {
+        const v = Math.max(0, Math.min(1, Number(vol) || 0));
+        currentVolume = v;
+        currentMuted = (v === 0);
+        if (androidBridge && typeof androidBridge.setVolume === 'function') androidBridge.setVolume(v);
+      },
+      getVolume: () => currentVolume,
+      seekBy: (deltaMs) => {
+        if (live) return;
+        if (androidBridge && typeof androidBridge.seekBy === 'function') androidBridge.seekBy(Math.round(deltaMs));
+      },
+      toggleStretch: (stretched) => {
+        currentStretched = !!stretched;
+        if (androidBridge && typeof androidBridge.toggleStretch === 'function') androidBridge.toggleStretch(currentStretched);
+      },
+      openFullscreen: () => {
+        if (androidBridge && typeof androidBridge.openPlayer === 'function') {
+          if (typeof androidBridge.pauseInline === 'function') androidBridge.pauseInline();
+          androidBridge.openPlayer(currentUrl, currentTitle, live);
+          return true;
+        }
+        playStream(currentUrl, currentTitle, live);
+        return false;
+      },
+      retry: () => {
+        if (androidBridge && typeof androidBridge.retryInline === 'function') {
+          androidBridge.retryInline();
+        } else {
+          startPlayback(currentUrl);
+        }
+      },
+      switch: (newUrl, newOpts) => {
         if (destroyed) return;
         newOpts = newOpts || {};
-        manualLevelLocked = false;
-        if (newOpts.muted !== undefined) video.muted = !!newOpts.muted;
+        if (newOpts.title) currentTitle = newOpts.title;
         if (newOpts.onReady) opts.onReady = newOpts.onReady;
         if (newOpts.onError) opts.onError = newOpts.onError;
-
-        clearTimersAndMediaEvents();
-        const nextProfile = detectNetProfile();
-        netProfile = nextProfile;
-
-        const nextKnownFmt = detectStreamFormatFromUrl(newUrl);
-
-        if (nextKnownFmt === 'hls' && currentFormat === 'hls' && hlsInst) {
-          try {
-            ensurePreconnect(newUrl);
-            hlsInst.stopLoad();
-            hlsInst.config.liveSyncDurationCount = live ? (nextProfile === 'weak' ? 1.5 : 2) : 0;
-            hlsInst.config.liveMaxLatencyDurationCount = live ? (nextProfile === 'weak' ? 3 : 4) : 0;
-            hlsInst.config.maxBufferLength = live ? (nextProfile === 'weak' ? 8 : 14) : (nextProfile === 'weak' ? 12 : 30);
-            hlsInst.config.maxMaxBufferLength = live ? (nextProfile === 'weak' ? 12 : 24) : (nextProfile === 'weak' ? 18 : 60);
-            hlsInst.config.backBufferLength = live ? (nextProfile === 'weak' ? 3 : 8) : (nextProfile === 'weak' ? 5 : 15);
-            hlsInst.loadSource(newUrl);
-            hlsInst.startLoad(-1);
-            return;
-          } catch(e) {}
-        }
-
-        teardownEngine();
-        launch(newUrl);
+        if (newOpts.muted !== undefined) currentMuted = !!newOpts.muted;
+        startPlayback(newUrl);
       }
     };
-
-    return handle;
   }
 
   const CHECK_SVG = '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
   function setupNetflixPlayer(opts) {
     const wrap = document.getElementById(opts.wrap);
-    const video = document.getElementById(opts.video);
+    const host = document.getElementById(opts.video);
     const ui = document.getElementById(opts.ui);
-    if (!wrap || !video || !ui) return;
+    if (!wrap || !host || !ui) return;
 
     const bigPlay = opts.bigPlay ? document.getElementById(opts.bigPlay) : null;
     const playBtn = opts.playBtn ? document.getElementById(opts.playBtn) : null;
@@ -4735,10 +4186,6 @@
     const volumeEl = opts.volume ? document.getElementById(opts.volume) : null;
     const fsBtn = opts.fsBtn ? document.getElementById(opts.fsBtn) : null;
     const stretchBtn = opts.stretchBtn ? document.getElementById(opts.stretchBtn) : null;
-    const progress = opts.progress ? document.getElementById(opts.progress) : null;
-    const progressBuffer = opts.progressBuffer ? document.getElementById(opts.progressBuffer) : null;
-    const progressPlayed = opts.progressPlayed ? document.getElementById(opts.progressPlayed) : null;
-    const progressThumb = opts.progressThumb ? document.getElementById(opts.progressThumb) : null;
     const spinner = opts.spinner ? document.getElementById(opts.spinner) : null;
     const errorEl = opts.error ? document.getElementById(opts.error) : null;
     const qualBtn = opts.qualBtn ? document.getElementById(opts.qualBtn) : null;
@@ -4748,18 +4195,10 @@
 
     if (isLive) wrap.classList.add('nplayer-live');
 
-    video.controls = false;
-    video.removeAttribute('controls');
-    video.setAttribute('playsinline', '');
-    video.setAttribute('webkit-playsinline', '');
-    video.setAttribute('disablepictureinpicture', '');
-    video.setAttribute('disableremoteplayback', '');
-
     let isStretched = false;
     if (opts.stretchKey) {
       try { isStretched = localStorage.getItem(opts.stretchKey) === '1'; } catch(e) {}
     }
-    if (isStretched) video.style.objectFit = 'fill';
 
     let hideTimer = null;
 
@@ -4774,7 +4213,7 @@
     const FWD_ICON = '<svg viewBox="0 0 24 24"><g transform="scale(-1,1) translate(-24,0)"><path d="M12 5V2L7 6l5 4V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"></path><text x="12" y="16" text-anchor="middle" font-size="6.5" font-weight="900" fill="currentColor" font-family="Tajawal, sans-serif">10</text></g></svg>';
     const STRETCH_ICON = '<svg viewBox="0 0 24 24"><path d="M3 3h6v2H5v4H3V3zm12 0h6v6h-2V5h-4V3zM3 15h2v4h4v2H3v-6zm16 0h2v6h-6v-2h4v-4z"></path></svg>';
 
-    if (playBtn) playBtn.innerHTML = PLAY_ICON;
+    if (playBtn) playBtn.innerHTML = PAUSE_ICON;
     if (bigPlay) bigPlay.innerHTML = PLAY_ICON;
     if (muteBtn) muteBtn.innerHTML = VOL_UP;
     if (fsBtn) fsBtn.innerHTML = FS_ICON;
@@ -4782,6 +4221,7 @@
     if (fwdBtn) fwdBtn.innerHTML = FWD_ICON;
     if (stretchBtn) stretchBtn.innerHTML = STRETCH_ICON;
 
+    function getHandle() { return opts.getHandle ? opts.getHandle() : null; }
     function showError() { if (errorEl) errorEl.classList.add('show'); if (spinner) spinner.classList.remove('active'); }
     function hideError() { if (errorEl) errorEl.classList.remove('show'); }
     function showSpinner() { if (spinner) spinner.classList.add('active'); }
@@ -4794,10 +4234,9 @@
     function showUI() {
       wrap.classList.remove('controls-hidden');
       clearTimeout(hideTimer);
-      if (!video.paused && !video.ended) {
-        hideTimer = setTimeout(() => {
-          wrap.classList.add('controls-hidden');
-        }, 3000);
+      const h = getHandle();
+      if (!h || !h.isPaused()) {
+        hideTimer = setTimeout(() => { wrap.classList.add('controls-hidden'); }, 3000);
       }
     }
 
@@ -4808,74 +4247,50 @@
       if (now - lastTapTime < 200) return;
       lastTapTime = now;
 
-      if (video.paused || video.ended) {
+      const h = getHandle();
+      if (h && h.isPaused()) {
         showUI();
         return;
       }
-
-      if (wrap.classList.contains('controls-hidden')) {
-        showUI();
-      } else {
+      if (wrap.classList.contains('controls-hidden')) showUI();
+      else {
         wrap.classList.add('controls-hidden');
         clearTimeout(hideTimer);
       }
     }
 
-    function formatTime(sec) {
-      if (!isFinite(sec) || sec < 0) return '00:00';
-      sec = Math.floor(sec);
-      const h = Math.floor(sec / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      const s = sec % 60;
-      const pad = (n) => n < 10 ? '0' + n : '' + n;
-      if (h > 0) return h + ':' + pad(m) + ':' + pad(s);
-      return pad(m) + ':' + pad(s);
-    }
-
     function updatePlayIcon() {
-      const icon = video.paused ? PLAY_ICON : PAUSE_ICON;
+      const h = getHandle();
+      const paused = h ? h.isPaused() : false;
+      const icon = paused ? PLAY_ICON : PAUSE_ICON;
       if (playBtn) playBtn.innerHTML = icon;
       if (bigPlay) {
         bigPlay.innerHTML = icon;
-        bigPlay.classList.toggle('show', video.paused);
+        bigPlay.classList.toggle('show', paused);
       }
     }
 
     function updateVolumeIcon() {
       if (!muteBtn) return;
-      const vol = video.muted ? 0 : video.volume;
-      let icon;
-      if (vol === 0) icon = VOL_MUTE;
-      else if (vol < 0.5) icon = VOL_LOW;
-      else icon = VOL_UP;
-      muteBtn.innerHTML = icon;
-    }
-
-    function updateProgress() {
-      if (!progress || isLive) return;
-      if (!isFinite(video.duration) || video.duration <= 0) return;
-      const pct = Math.max(0, Math.min(100, (video.currentTime / video.duration) * 100));
-      if (progressPlayed) progressPlayed.style.width = pct + '%';
-      if (progressThumb) progressThumb.style.left = pct + '%';
-      if (timeEl) timeEl.textContent = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
-    }
-
-    function updateBuffer() {
-      if (!progressBuffer || isLive) return;
-      if (!video.buffered.length || !isFinite(video.duration) || video.duration <= 0) return;
-      const bufferedEnd = video.buffered.end(video.buffered.length - 1);
-      const pct = Math.min(100, (bufferedEnd / video.duration) * 100);
-      progressBuffer.style.width = pct + '%';
+      const h = getHandle();
+      const muted = h ? h.isMuted() : false;
+      const vol = muted ? 0 : (h ? h.getVolume() : 1);
+      muteBtn.innerHTML = vol === 0 ? VOL_MUTE : (vol < 0.5 ? VOL_LOW : VOL_UP);
     }
 
     function togglePlay() {
-      if (video.paused) video.play().catch(() => {});
-      else video.pause();
+      const h = getHandle();
+      if (h) {
+        if (h.isPaused()) h.resume();
+        else h.pause();
+      }
+      updatePlayIcon();
       showUI();
     }
 
     function toggleMute() {
-      video.muted = !video.muted;
+      const h = getHandle();
+      if (h) h.setMuted(!h.isMuted());
       updateVolumeIcon();
       showUI();
     }
@@ -4887,7 +4302,8 @@
 
     function toggleStretch() {
       isStretched = !isStretched;
-      video.style.objectFit = isStretched ? 'fill' : 'contain';
+      const h = getHandle();
+      if (h) h.toggleStretch(isStretched);
       if (opts.stretchKey) {
         try { localStorage.setItem(opts.stretchKey, isStretched ? '1' : '0'); } catch(e) {}
       }
@@ -4897,55 +4313,21 @@
 
     function updateFsIcon() {
       if (!fsBtn) return;
-      const isFs = document.fullscreenElement || document.webkitFullscreenElement || wrap.classList.contains('pseudo-fullscreen');
+      const isFs = wrap.classList.contains('pseudo-fullscreen');
       fsBtn.innerHTML = isFs ? FS_EXIT : FS_ICON;
     }
 
     function toggleFullscreen() {
-      if (wrap.classList.contains('pseudo-fullscreen')) {
-        wrap.classList.remove('pseudo-fullscreen');
-        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch(e){}
-        updateFsIcon();
-        showUI();
-        return;
-      }
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
-        if (document.exitFullscreen) document.exitFullscreen().catch(()=>{});
-        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        updateFsIcon();
-        showUI();
-        return;
-      }
-      const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen || wrap.webkitRequestFullScreen || wrap.msRequestFullscreen;
-      if (req) {
-        try {
-          const result = req.call(wrap);
-          if (result && result.catch) {
-            result.catch(() => {
-              wrap.classList.add('pseudo-fullscreen');
-              try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch(e){}
-              updateFsIcon();
-            });
-          } else {
-            updateFsIcon();
-          }
-        } catch (e) {
-          wrap.classList.add('pseudo-fullscreen');
-          try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch(e){}
-          updateFsIcon();
-        }
-      } else {
-        wrap.classList.add('pseudo-fullscreen');
-        try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch(e){}
-        updateFsIcon();
-      }
+      const h = getHandle();
+      if (h && h.openFullscreen && h.openFullscreen()) return;
+      wrap.classList.toggle('pseudo-fullscreen');
+      updateFsIcon();
       showUI();
     }
 
     function handleFsKey(e) {
       if ((e.key === 'Escape' || e.key === 'Esc') && wrap.classList.contains('pseudo-fullscreen')) {
         wrap.classList.remove('pseudo-fullscreen');
-        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch(e){}
         updateFsIcon();
         showUI();
       }
@@ -4954,7 +4336,7 @@
     function closeMenu() { if (menu) menu.classList.remove('show'); }
     function openMenu() {
       if (!menu || !menuList) return;
-      const handle = opts.getHandle ? opts.getHandle() : null;
+      const handle = getHandle();
       const levels = (handle && handle.levels) ? handle.levels() : [];
       const cur = (handle && handle.getLevel) ? handle.getLevel() : -1;
       let html = `<div class="nplayer-menu-item ${cur === -1 ? 'active' : ''}" data-lvl="-1"><span>${t('auto')}</span>${CHECK_SVG}</div>`;
@@ -4973,6 +4355,7 @@
       });
       menu.classList.add('show');
     }
+
     if (qualBtn && menu && menuList) {
       qualBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -4982,9 +4365,6 @@
     }
 
     document.addEventListener('keydown', handleFsKey);
-    document.addEventListener('fullscreenchange', updateFsIcon);
-    document.addEventListener('webkitfullscreenchange', updateFsIcon);
-
     if (playBtn) playBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
     if (bigPlay) bigPlay.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
     if (muteBtn) muteBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMute(); });
@@ -4992,120 +4372,31 @@
     if (stretchBtn) stretchBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleStretch(); });
     if (rewBtn) rewBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      video.currentTime = Math.max(0, video.currentTime - 10);
+      const h = getHandle();
+      if (h) h.seekBy(-10000);
       showUI();
     });
     if (fwdBtn) fwdBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (isFinite(video.duration)) video.currentTime = Math.min(video.duration, video.currentTime + 10);
+      const h = getHandle();
+      if (h) h.seekBy(10000);
       showUI();
     });
     if (volumeEl) {
       volumeEl.addEventListener('input', () => {
-        video.volume = parseFloat(volumeEl.value);
-        if (video.volume > 0) video.muted = false;
+        const h = getHandle();
+        if (h) h.setVolume(parseFloat(volumeEl.value));
         updateVolumeIcon();
         showUI();
       });
     }
 
-    if (progress) {
-      let seeking = false;
-      const seekAt = (clientX) => {
-        const rect = progress.getBoundingClientRect();
-        let pct = (clientX - rect.left) / rect.width;
-        pct = Math.max(0, Math.min(1, pct));
-        if (video.duration && isFinite(video.duration)) {
-          video.currentTime = pct * video.duration;
-          updateProgress();
-        }
-      };
-      progress.addEventListener('click', (e) => { e.stopPropagation(); seekAt(e.clientX); });
-      progress.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        seeking = true;
-        seekAt(e.clientX);
-        const onMove = (ev) => { if (seeking) seekAt(ev.clientX); };
-        const onUp = () => {
-          seeking = false;
-          document.removeEventListener('mousemove', onMove);
-          document.removeEventListener('mouseup', onUp);
-        };
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-      });
-      progress.addEventListener('touchstart', (e) => {
-        e.stopPropagation();
-        seeking = true;
-        seekAt(e.touches[0].clientX);
-      }, { passive: true });
-      progress.addEventListener('touchmove', (e) => {
-        if (seeking) seekAt(e.touches[0].clientX);
-      }, { passive: true });
-      progress.addEventListener('touchend', () => { seeking = false; }, { passive: true });
-    }
-
-    video.addEventListener('play', () => { updatePlayIcon(); });
-    video.addEventListener('pause', () => {
-      updatePlayIcon();
-      clearTimeout(hideTimer);
-      wrap.classList.remove('controls-hidden');
-    });
-    video.addEventListener('timeupdate', () => { if (!isLive) updateProgress(); });
-    video.addEventListener('progress', updateBuffer);
-    video.addEventListener('loadedmetadata', () => {
-      if (volumeEl) volumeEl.value = video.volume;
-      if (!isLive) updateProgress();
-    });
-    video.addEventListener('waiting', () => { showSpinner(); });
-    video.addEventListener('playing', () => { hideSpinner(); });
-    video.addEventListener('canplay', () => { hideSpinner(); });
-    video.addEventListener('ended', () => {
-      updatePlayIcon();
-      wrap.classList.remove('controls-hidden');
-      clearTimeout(hideTimer);
-    });
-
-    video.addEventListener('click', (e) => {
-      e.stopPropagation();
-      handleTap();
-    });
-
-    video.addEventListener('touchstart', (e) => {
-      e.stopPropagation();
-      handleTap();
-    }, { passive: true });
-
-    video.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      handleTap();
-    });
-
     wrap.addEventListener('click', (e) => {
-      if (e.target === wrap || e.target === video || e.target === ui) {
-        handleTap();
-      }
+      if (e.target === wrap || e.target === host || e.target === ui) handleTap();
     });
-
-    wrap.addEventListener('touchstart', (e) => {
-      if (e.target === wrap || e.target === video || e.target === ui) {
-        handleTap();
-      }
-    }, { passive: true });
-
-    wrap.addEventListener('pointerdown', (e) => {
-      if (e.target === wrap || e.target === video || e.target === ui) {
-        handleTap();
-      }
-    }, { passive: true });
-
-    const isTouchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-    if (!isTouchDevice) {
-      wrap.addEventListener('mousemove', showUI);
-    }
 
     if (isLive && timeEl) timeEl.textContent = '● LIVE';
-    if (volumeEl) volumeEl.value = video.volume;
+    if (volumeEl) volumeEl.value = 1;
     updatePlayIcon();
     updateVolumeIcon();
     updateFsIcon();

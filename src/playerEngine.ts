@@ -285,7 +285,10 @@ export function decodeStreamUrl(rawUrl: string): string {
   const idx = rawUrl.indexOf('id=');
   if (idx !== -1) {
     try {
-      const encodedPart = rawUrl.slice(idx + 3).split('&')[0];
+      let encodedPart = rawUrl.slice(idx + 3).split('&')[0];
+      if (encodedPart && encodedPart.includes('%')) {
+        try { encodedPart = decodeURIComponent(encodedPart); } catch { /* ignore */ }
+      }
       if (encodedPart) {
         const atobFn = typeof globalThis.atob === 'function'
           ? globalThis.atob
@@ -334,13 +337,80 @@ export function buildAndroidVideoIntent(rawUrl: string, title?: string): string 
   );
 }
 
+const ALLOWED_STREAM_SCHEMES = new Set(['http:', 'https:', 'rtsp:', 'rtmp:', 'udp:', 'rtp:']);
+
+export function isAllowedStreamUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 4096) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return ALLOWED_STREAM_SCHEMES.has(parsed.protocol.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export type NativeRecoveryAction =
+  | 'behind_live_window'
+  | 'fallback_hls'
+  | 'reconnect'
+  | 'fatal';
+
+export function classifyNativePlaybackError(params: {
+  errorKind: 'behind_live_window' | 'parsing' | 'network' | 'bad_http' | 'other';
+  httpStatus?: number;
+  currentFormat: StreamFormat | 'unknown';
+  triedHlsFallback: boolean;
+  reconnectAttempt: number;
+  maxReconnects?: number;
+}): NativeRecoveryAction {
+  const maxReconnects = params.maxReconnects ?? 3;
+  if (params.errorKind === 'behind_live_window') {
+    return 'behind_live_window';
+  }
+  if (
+    params.errorKind === 'bad_http' &&
+    (params.httpStatus === 401 ||
+      params.httpStatus === 403 ||
+      params.httpStatus === 404 ||
+      params.httpStatus === 410)
+  ) {
+    return 'fatal';
+  }
+  if (
+    params.errorKind === 'parsing' &&
+    !params.triedHlsFallback &&
+    params.currentFormat !== 'hls'
+  ) {
+    return 'fallback_hls';
+  }
+  if (
+    (params.errorKind === 'network' || params.errorKind === 'bad_http') &&
+    params.reconnectAttempt < maxReconnects
+  ) {
+    return 'reconnect';
+  }
+  return 'fatal';
+}
+
+export function computeReconnectDelayMs(attemptIndex: number): number {
+  const idx = Math.max(0, Math.floor(attemptIndex));
+  if (idx === 0) return 700;
+  if (idx === 1) return 1400;
+  return 2600;
+}
+
 export function dispatchAndroidPlayer(
   bridge: AndroidPlayerBridge | undefined | null,
   rawUrl: string,
   title: string,
   isLive: boolean
-): { mode: 'native-android' | 'intent-fallback'; url: string; intentUrl?: string } {
+): { mode: 'native-android' | 'intent-fallback' | 'rejected'; url: string; intentUrl?: string } {
   const url = decodeStreamUrl(rawUrl);
+  if (!isAllowedStreamUrl(url)) {
+    return { mode: 'rejected', url: '' };
+  }
   if (bridge && typeof bridge.openPlayer === 'function') {
     bridge.openPlayer(url, title || 'نجم الشاشات', isLive);
     return { mode: 'native-android', url };
