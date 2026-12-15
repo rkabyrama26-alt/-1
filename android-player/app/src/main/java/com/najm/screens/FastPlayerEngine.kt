@@ -252,7 +252,7 @@ object FastPlayerEngine {
 
     private fun buildDataSourceFactory(context: Context): DataSource.Factory {
         val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) NajmPlayer/1.0")
+            .setUserAgent("AndroidXMedia3/1.4.1 (Linux; Android 14)")
         return DefaultDataSource.Factory(context, okHttpFactory)
     }
 

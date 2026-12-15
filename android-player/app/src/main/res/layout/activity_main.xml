@@ -141,6 +141,40 @@
                 android:src="@android:drawable/ic_media_pause"
                 app:tint="#FFFFFF" />
 
+            <LinearLayout
+                android:id="@+id/inlineSeekRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#88000000"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp"
+                android:visibility="gone">
+
+                <SeekBar
+                    android:id="@+id/inlineSeekBar"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:progressTint="#FF3B3B"
+                    android:thumbTint="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/inlineTimeText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="00:00 / 00:00"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+            </LinearLayout>
+
         </FrameLayout>
 
     </FrameLayout>

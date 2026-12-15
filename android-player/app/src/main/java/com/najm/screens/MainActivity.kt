@@ -13,7 +13,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -43,6 +45,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inlineLiveBadge: TextView
     private lateinit var inlineBtnMute: ImageButton
     private lateinit var inlineBtnPlayPause: ImageButton
+    private lateinit var inlineSeekRow: LinearLayout
+    private lateinit var inlineSeekBar: SeekBar
+    private lateinit var inlineTimeText: TextView
 
     private var inlinePlayer: ExoPlayer? = null
     private var inlineUrl: String = ""
@@ -50,9 +55,18 @@ class MainActivity : AppCompatActivity() {
     private var inlineIsLive: Boolean = true
     private var inlineStretched: Boolean = false
     private var inlineMuted: Boolean = false
+    private var isSeekingVod: Boolean = false
     @Volatile
     private var inlineSessionSeq: Long = 0L
     private val hideOverlayRunnable = Runnable { inlineOverlay.visibility = View.GONE }
+    private val progressUpdater = object : Runnable {
+        override fun run() {
+            updateVodProgressUi()
+            if (inlineOverlay.visibility == View.VISIBLE && !inlineIsLive) {
+                inlineOverlay.postDelayed(this, 500)
+            }
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +82,9 @@ class MainActivity : AppCompatActivity() {
         inlineLiveBadge = findViewById(R.id.inlineLiveBadge)
         inlineBtnMute = findViewById(R.id.inlineBtnMute)
         inlineBtnPlayPause = findViewById(R.id.inlineBtnPlayPause)
+        inlineSeekRow = findViewById(R.id.inlineSeekRow)
+        inlineSeekBar = findViewById(R.id.inlineSeekBar)
+        inlineTimeText = findViewById(R.id.inlineTimeText)
 
         setupInlineOverlayControls()
 
@@ -179,6 +196,53 @@ class MainActivity : AppCompatActivity() {
                 startActivity(PlayerActivity.createIntent(this, inlineUrl, inlineTitleText, inlineIsLive))
             }
         }
+
+        inlineSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val exo = inlinePlayer ?: return
+                val dur = exo.duration
+                if (dur > 0) {
+                    val target = (dur * progress) / 1000L
+                    inlineTimeText.text = "${formatMs(target)} / ${formatMs(dur)}"
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isSeekingVod = true
+                inlineOverlay.removeCallbacks(hideOverlayRunnable)
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val exo = inlinePlayer
+                val dur = exo?.duration ?: 0L
+                if (exo != null && dur > 0 && seekBar != null) {
+                    exo.seekTo((dur * seekBar.progress) / 1000L)
+                }
+                isSeekingVod = false
+                showInlineOverlayTemporarily()
+            }
+        })
+    }
+
+    private fun formatMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hours > 0) String.format("%d:%02d:%02d", hours, mins, secs)
+        else String.format("%02d:%02d", mins, secs)
+    }
+
+    private fun updateVodProgressUi() {
+        val exo = inlinePlayer ?: return
+        if (inlineIsLive || isSeekingVod) return
+        val dur = exo.duration
+        val pos = exo.currentPosition
+        if (dur > 0) {
+            inlineSeekBar.progress = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+            inlineTimeText.text = "${formatMs(pos)} / ${formatMs(dur)}"
+        }
     }
 
     private fun updateMuteIcon() {
@@ -198,6 +262,11 @@ class MainActivity : AppCompatActivity() {
     private fun showInlineOverlayTemporarily() {
         inlineOverlay.visibility = View.VISIBLE
         inlineOverlay.removeCallbacks(hideOverlayRunnable)
+        inlineOverlay.removeCallbacks(progressUpdater)
+        if (!inlineIsLive) {
+            updateVodProgressUi()
+            inlineOverlay.postDelayed(progressUpdater, 500)
+        }
         inlineOverlay.postDelayed(hideOverlayRunnable, 3000)
     }
 
@@ -265,7 +334,8 @@ class MainActivity : AppCompatActivity() {
             inlineTitleText = title.ifBlank { "نجم الشاشات" }
             inlineTitle.text = inlineTitleText
             inlineLiveBadge.visibility = if (isLive) View.VISIBLE else View.GONE
-            inlinePlayerView.useController = !isLive
+            inlineSeekRow.visibility = if (isLive) View.GONE else View.VISIBLE
+            inlinePlayerView.useController = false
 
             updateInlineLayout(x, y, w, h)
             inlineContainer.visibility = View.VISIBLE
@@ -342,11 +412,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopInlinePlayer() {
+        inlineSessionSeq++
         runOnUiThread {
             inlineOverlay.removeCallbacks(hideOverlayRunnable)
+            inlineOverlay.removeCallbacks(progressUpdater)
             inlineOverlay.visibility = View.GONE
             inlineContainer.visibility = View.GONE
             inlineSpinner.visibility = View.GONE
+            inlineSeekBar.progress = 0
+            inlineTimeText.text = "00:00 / 00:00"
             inlinePlayer?.stop()
             inlinePlayer?.clearMediaItems()
             inlineUrl = ""
@@ -499,11 +573,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        inlineOverlay.removeCallbacks(progressUpdater)
+        inlineOverlay.removeCallbacks(hideOverlayRunnable)
         inlinePlayer?.pause()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        inlineOverlay.removeCallbacks(progressUpdater)
+        inlineOverlay.removeCallbacks(hideOverlayRunnable)
         inlinePlayer?.release()
         inlinePlayer = null
         FastPlayerEngine.clearTempMemory()
